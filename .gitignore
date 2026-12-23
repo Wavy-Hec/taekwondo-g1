@@ -4,6 +4,7 @@ mujoco_menagerie
 *.pkl
 *.pt
 *.mp4
+*.log
 __pycache__/
 .pytest_cache/
 .venv/
