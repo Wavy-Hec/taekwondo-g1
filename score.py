@@ -1,4 +1,4 @@
-"""Score a trained policy: 1,000 tries at the whole motion, each shoved at random moments.
+"""Score a trained policy: 1,000 tries at the whole motion, each with one shove at a random moment.
 
 Run it from the Isaac Lab folder. Start with the jump that comes already trained:
 
@@ -9,8 +9,12 @@ Then your own runs, each with the motion it was trained on:
     uv run python ~/taekwondo-g1/score.py --motion ~/taekwondo-g1/kick.csv \\
         --checkpoint logs/rsl_rl/kick/<run>/model_29999.pt --save results/kick.json
 
-If the run was trained with changed settings, add the same ones at the end. The rules and shoves stay the same
-for every score.
+If the run was trained with changed settings, add the same ones at the end. The test stays the same.
+
+A try counts as finished when it breaks none of Isaac Lab's rules, and those only look at heights and at tilt. A
+robot that never turns in a spin kick can finish. So the score also says how far the robot is from where it should
+be, and how far it is turned away. These and the kick's height are averages over the tries that finished. The height
+is that of an ankle, of the foot that goes highest in the recording.
 
 Isaac Lab's own `play --evaluate` also counts finished tries, but two things are missing from it. Training
 shoves the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved.
@@ -19,6 +23,7 @@ And it doesn't measure the kick.
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import gymnasium as gym
@@ -30,6 +35,13 @@ from tracking import ENDINGS, TASK, add_policy_args, load_policy, make_config
 from train import parse
 
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
+# what Isaac Lab measures in every step (_update_metrics in commands.py), what the score calls it, and what turns
+# it into cm or degrees
+ERRORS = {
+    "error_body_pos": ("body_error_cm", 100),  # after moving and turning the recording to where the robot is
+    "error_anchor_pos": ("place_error_cm", 100),
+    "error_anchor_rot": ("turn_error_deg", math.degrees(1)),
+}
 
 
 @torch.inference_mode()
@@ -41,14 +53,17 @@ def run_tries(env, policy):
     recording = command.motion.body_pos_w[:, feet, 2]
     seconds = command.motion.time_step_total * task.step_dt
 
-    # shoves as hard as in training, at moments spread over the whole motion
-    task.event_manager.get_term_cfg("push_robot").interval_range_s = (0.0, seconds)
+    # one shove per try, as hard as in training, at a random moment of the motion
+    shove = task.event_manager.get_term_cfg("push_robot")
+    shove.interval_range_s = (0.0, seconds)
     env.reset()
+    shove.interval_range_s = (seconds, seconds)  # a second one would only come after the motion has ended
     obs = env.get_observations()
 
     running = torch.ones(task.num_envs, dtype=torch.bool, device=task.device)
     peak = torch.zeros(task.num_envs, len(FEET), device=task.device)
-    error, steps, ended_at = (torch.zeros(task.num_envs, device=task.device) for _ in range(3))
+    errors = {name: torch.zeros(task.num_envs, device=task.device) for name in ERRORS}
+    steps, ended_at = (torch.zeros(task.num_envs, device=task.device) for _ in range(2))
     endings = {rule: torch.zeros_like(running) for rule in ENDINGS}
     for step in range(command.motion.time_step_total + 1):
         obs, _, dones, _ = env.step(policy(obs))
@@ -60,7 +75,8 @@ def run_tries(env, policy):
         # a robot whose try just ended is already back at the start, so it is not measured any more
         heights = command.robot_body_pos_w[:, feet, 2]
         peak[running] = torch.maximum(peak[running], heights[running])
-        error[running] += command.metrics["error_body_pos"][running]
+        for name, total in errors.items():
+            total[running] += command.metrics[name][running]
         steps[running] += 1
         if not running.any():
             break
@@ -72,7 +88,7 @@ def run_tries(env, policy):
         "ended_at": ended_at,
         "kick": peak[:, kicking],
         "recorded_kick": recording[:, kicking].max().item(),
-        "error": error / steps.clamp(min=1),
+        "errors": {name: total / steps.clamp(min=1) for name, total in errors.items()},
     }
 
 
@@ -88,7 +104,8 @@ def summarize(tries):
     }
     if finished.any():
         summary["kick_height_m"] = round(tries["kick"][finished].mean().item(), 3)
-        summary["body_error_cm"] = round(100 * tries["error"][finished].mean().item(), 1)
+        for name, (result, scale) in ERRORS.items():
+            summary[result] = round(scale * tries["errors"][name][finished].mean().item(), 1)
     summary["recorded_kick_height_m"] = round(tries["recorded_kick"], 3)
     if not finished.all():
         half_seconds = (tries["ended_at"][~finished] * 2).long()
@@ -98,15 +115,19 @@ def summarize(tries):
 
 def report(summary):
     count = summary["tries"]
-    print(f"\n{count} tries at a {summary['seconds']:.1f} s motion, shoved at random moments\n")
+    print(f"\n{count} tries at a {summary['seconds']:.1f} s motion, each with one shove\n")
     print(f"  {summary['finished']:>5}  {100 * summary['finished'] / count:5.1f}%  finished")
     for reason, number in summary["ended_by"].items():
         print(f"  {number:>5}  {100 * number / count:5.1f}%  {reason}")
     if summary["finished"]:
+        print("\n  in the tries that finished, on average")
         print(
-            f"\n  highest foot  {summary['kick_height_m']:.2f} m, {summary['recorded_kick_height_m']:.2f} m in the recording"
+            f"  highest foot  {summary['kick_height_m']:.2f} m, {summary['recorded_kick_height_m']:.2f} m in the recording"
         )
-        print(f"  body parts    {summary['body_error_cm']:.1f} cm from the recording, on average")
+        print(f"  pose          {summary['body_error_cm']:.1f} cm off")
+        print(
+            f"  whole robot   {summary['place_error_cm']:.1f} cm from its place, {summary['turn_error_deg']:.0f}° turned away"
+        )
     if "most_fail_at_s" in summary:
         start = summary["most_fail_at_s"]
         print(f"  most fail     between {start:.1f} and {start + 0.5:.1f} s")
