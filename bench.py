@@ -26,7 +26,7 @@ from pathlib import Path
 from train import HERE, ISAACLAB, TASK, TRAINERS, parse
 
 MOTION = HERE / "g1_spinkick.npz"
-TRY, SKIP = 60, 20  # iterations to train, and how many of the first to ignore while things warm up
+TRY, SKIP = 60, 30  # iterations to train, and how many of the first to ignore while things warm up
 
 
 def measure(trainer, robots, device, settings):

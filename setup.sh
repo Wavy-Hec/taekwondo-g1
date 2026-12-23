@@ -63,4 +63,9 @@ say "Scoring the jump that comes already trained. The first time takes a few min
 cd "$isaaclab"
 uv run python "$here/score.py" --checkpoint pretrained
 
+say "Drawing a GIF of the same jump, the way train.py does"
+CUDA_VISIBLE_DEVICES="" uv run python "$here/replay.py" --checkpoint pretrained --device cpu --save "$here/results/jump"
+cd "$here"
+uv run render.py results/jump/pretrained.npz
+
 say "Ready. If nearly all 1,000 tries finished, everything works. Next: uv run bench.py"

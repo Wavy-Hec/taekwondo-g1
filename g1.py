@@ -1,4 +1,4 @@
-"""The G1 and its motions, shared by convert.py and check.py.
+"""The G1 and its motions, shared by convert.py, check.py and render.py.
 
 A motion is the robot's position and direction plus its 29 joint angles, frame by frame. Isaac Lab's
 ready-made clips list the joints in a different order than GMR does, so each joint is looked up by name.

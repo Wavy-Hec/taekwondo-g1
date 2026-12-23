@@ -23,7 +23,7 @@ from g1 import ROOT_COLUMNS, Motion, load_model, load_motion, poses, sole_height
 
 def cut(motion, start, end):
     first = round(start * motion.fps)
-    last = len(motion) if end is None else round(end * motion.fps) + 1
+    last = len(motion) if end is None else min(round(end * motion.fps) + 1, len(motion))
     if not 0 <= first < last - 1:
         raise SystemExit(f"--start and --end leave nothing: the clip is {motion.seconds:.1f} s long")
     keep = slice(first, last)

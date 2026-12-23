@@ -17,7 +17,7 @@ from PIL import Image
 import bench
 import render
 import train
-from g1 import load_model, load_motion, model_joints
+from g1 import load_model, load_motion, model_joints, poses
 
 MODEL = load_model()
 
@@ -156,8 +156,9 @@ def test_a_finished_run_only_makes_its_gifs_and_score_again(monkeypatch):
 )
 def test_options_that_would_do_nothing_are_refused(monkeypatch, words):
     make_run().save()
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as stopped:
         start(monkeypatch, *words.split())
+    assert stopped.value.code == 2  # refused by the option parser, not stopped by something else
 
 
 def test_a_run_is_not_mixed_with_an_older_one(monkeypatch, kick):
@@ -167,6 +168,14 @@ def test_a_run_is_not_mixed_with_an_older_one(monkeypatch, kick):
     (run.results / "model_0.gif").touch()
     with pytest.raises(SystemExit, match="already has results"):
         start(monkeypatch, kick)
+
+
+def test_a_run_without_its_checkpoints_is_not_resumed(monkeypatch):
+    run = make_run()
+    run.save()
+    (run.results / "model_0.gif").touch()
+    with pytest.raises(SystemExit, match="checkpoints of kick are gone"):
+        start(monkeypatch, "--resume", "kick")
 
 
 def test_a_run_that_never_got_anywhere_can_be_started_again(monkeypatch, kick):
@@ -201,11 +210,13 @@ def test_speed_ignores_the_slow_start():
 
 
 def make_replay(path, seconds=0.4, lost_at=-1.0):
-    """What replay.py saves, for a robot that stands still."""
+    """What replay.py saves, for a robot that stands still. Its joints are in another order than the model's."""
     pose, frames = MODEL.key("stand").qpos, round(seconds * 50) + 1
     body = {"body_pos_w": pose[None, :3], "body_quat_w": pose[None, 3:7], "joint_pos": pose[7:]}
     body = {name: np.tile(value, (frames, *[1] * value.ndim)) for name, value in body.items()}
-    names = {"joint_names": model_joints(MODEL), "body_names": ["pelvis"], "fps": 50.0}
+    order = np.random.default_rng(0).permutation(29)
+    body["joint_pos"] = body["joint_pos"][:, order]
+    names = {"joint_names": [model_joints(MODEL)[i] for i in order], "body_names": ["pelvis"], "fps": 50.0}
     result = {"iteration": 5000, "lost_at": lost_at, "lost_because": ""}
     np.savez(path, **body, **{f"motion_{name}": value for name, value in body.items()}, **names, **result)
     return path
@@ -214,6 +225,7 @@ def make_replay(path, seconds=0.4, lost_at=-1.0):
 def test_a_replay_opens_like_any_other_motion(tmp_path):
     motion = load_motion(make_replay(tmp_path / "model_5000.npz"), MODEL)
     assert motion.seconds == pytest.approx(0.4)
+    np.testing.assert_allclose(poses(motion, MODEL)[0], MODEL.key("stand").qpos)
 
 
 def test_the_gif_says_how_the_try_went(tmp_path):
@@ -232,9 +244,12 @@ def test_the_gif_reaches_the_end_of_the_motion(tmp_path):
     assert render.moments([take])[-1] >= take.seconds
 
 
-def test_gifs_play_at_the_right_speed_side_by_side(tmp_path):
+def test_gifs_play_at_the_right_speed_side_by_side(tmp_path, monkeypatch):
     takes = [render.Take(make_replay(tmp_path / f"model_{i}.npz"), MODEL) for i in range(2)]
+    drawn = []  # the second of the motion that each picture shows
+    monkeypatch.setattr(render.Take, "status", lambda take, seconds: drawn.append(seconds))
     render.save(render.draw(takes, size=64, angle=40), tmp_path / "both.gif")
+    assert drawn[::2] == pytest.approx(render.moments(takes))
     with Image.open(tmp_path / "both.gif") as gif:
         assert gif.size == (2 * 64 + render.GAP, 64)
         assert gif.info["loop"] == 0  # forever

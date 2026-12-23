@@ -12,12 +12,13 @@
 
 What it does:
 
-1. Isaac Lab trains. Everything it prints goes to results/<name>/train.log.
+1. Isaac Lab trains. Everything it prints goes to a log in results/<name>.
 2. Meanwhile, GIFs of what the robot can do so far appear in results/<name>: after 0, 500, 1,000, 2,000, 4,000...
    iterations (SuperMimic starts at 1,000). The processor plays these tries, so the graphics card can keep training.
 3. At the end it plays the last checkpoint, makes progress.gif out of all of them, and scores 1,000 tries.
 
-Ctrl+C stops the training early and goes straight to step 3.
+Ctrl+C stops the training early and goes straight to step 3, with the last checkpoint. The iterations after it are
+lost: up to 500, or 1,000 with SuperMimic.
 
 Settings for Isaac Lab go at the end. Give such a run its own name, to compare it with the others:
 
@@ -254,7 +255,7 @@ def progress(log):
 
 def train(run, stamp):
     """Start Isaac Lab and draw the milestones until it's done or Ctrl+C is pressed."""
-    command, log = run.train_command(stamp), run.results / "train.log"
+    command, log = run.train_command(stamp), run.results / f"train_{stamp}.log"
     run.folders.append(f"logs/rsl_rl/{run.name}/{stamp}")
     run.save()
     print(f"Training {run.name}. Isaac Lab's output is in {log}\n  {shlex.join(command)}")
@@ -315,6 +316,10 @@ def main():
                 "--resume carries on with a run as it was set up. To change something, start a new one"
             )
         run = Run.load(args.resume)
+        if run.shown and not run.checkpoints():
+            raise SystemExit(
+                f"The checkpoints of {run.name} are gone. Delete {run.results} to start it again"
+            )
     elif args.motion:
         if not Path(args.motion).exists():
             raise SystemExit(f"{args.motion} doesn't exist")
