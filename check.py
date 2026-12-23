@@ -1,0 +1,166 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["mujoco>=3.2", "numpy"]
+# ///
+"""Look for problems in a motion before spending a night training on it.
+
+    uv run check.py kick.csv
+    uv run check.py kick.csv --show     # watch it on the robot
+    uv run check.py g1_spinkick.npz     # Isaac Lab's own clips work too
+
+This plays the motion back without physics, so passing doesn't mean the robot can do it. It means the
+recording isn't broken. The limits below are set so that all six of Isaac Lab's own G1 clips pass.
+"""
+
+import argparse
+import re
+import time
+
+import mujoco
+import numpy as np
+
+from g1 import FEET, load_model, load_motion, poses, sole_heights
+
+LONGEST_S = 10.0  # Isaac Lab ends every try here (episode_length_s)
+DEEPEST_FOOT_M = -0.05
+MOST_PAST_RANGE_DEG = 30
+FASTEST_BODY_M_S = 4.0
+DEEPEST_CONTACT_M = 0.03
+
+# the motors' top speeds in rad/s, from Isaac Lab's G1 (motion_tracking/config/g1/env_cfg.py)
+TOP_SPEED = {
+    r".*_(hip_roll|knee)_joint": 20.0,
+    r"(.*_hip_(pitch|yaw)|waist_yaw)_joint": 32.0,
+    r".*_wrist_(pitch|yaw)_joint": 22.0,
+    r".*": 37.0,
+}
+
+
+def top_speed(joint):
+    return next(speed for pattern, speed in TOP_SPEED.items() if re.fullmatch(pattern, joint))
+
+
+def check_length(motion):
+    return motion.seconds <= LONGEST_S, f"{motion.seconds:.1f} s (Isaac Lab ends a try at {LONGEST_S:.0f} s)"
+
+
+def check_floor(motion, qpos, model):
+    heights = sole_heights(qpos, model)
+    lowest = heights.min()
+    frame = heights.min(axis=1).argmin()
+    return (
+        lowest >= DEEPEST_FOOT_M,
+        f"lowest point of a foot is {100 * lowest:+.1f} cm, at {frame / motion.fps:.1f} s",
+    )
+
+
+def check_range(motion, model):
+    past = np.zeros_like(motion.joints)
+    for column, name in enumerate(motion.joint_names):
+        low, high = model.joint(name).range
+        past[:, column] = np.maximum(motion.joints[:, column] - high, low - motion.joints[:, column])
+    frame, column = np.unravel_index(past.argmax(), past.shape)
+    worst = np.degrees(past.max())
+    if worst <= 0:
+        return True, "every joint stays inside its range"
+    name = motion.joint_names[column].removesuffix("_joint")
+    return (
+        worst <= MOST_PAST_RANGE_DEG,
+        f"{name} goes {worst:.0f}° past its range, at {frame / motion.fps:.1f} s",
+    )
+
+
+def check_speed(motion):
+    speeds = np.abs(np.diff(motion.joints, axis=0)) * motion.fps
+    share = speeds / [top_speed(name) for name in motion.joint_names]
+    frame, column = np.unravel_index(share.argmax(), share.shape)
+    name = motion.joint_names[column].removesuffix("_joint")
+    text = f"{name} reaches {100 * share.max():.0f}% of its motor's top speed, at {frame / motion.fps:.1f} s"
+    return share.max() <= 1, text
+
+
+def check_body(motion):
+    speeds = np.linalg.norm(np.diff(motion.root_pos, axis=0), axis=1) * motion.fps
+    return (
+        speeds.max() <= FASTEST_BODY_M_S,
+        f"moves at up to {speeds.max():.1f} m/s, at {speeds.argmax() / motion.fps:.1f} s",
+    )
+
+
+def check_contact(motion, qpos, model):
+    data = mujoco.MjData(model)
+    deepest, where, pair = 0.0, 0, ""
+    for frame, pose in enumerate(qpos):
+        data.qpos[:] = pose
+        mujoco.mj_forward(model, data)
+        for contact in data.contact[: data.ncon]:
+            bodies = [model.body(model.geom_bodyid[geom]).name for geom in contact.geom]
+            if "world" not in bodies and -contact.dist > deepest:
+                deepest, where, pair = -contact.dist, frame, " and ".join(bodies)
+    if not deepest:
+        return True, "no part of the robot goes through another"
+    text = f"{pair.replace('_link', '')} overlap by {100 * deepest:.1f} cm, at {where / motion.fps:.1f} s"
+    return deepest <= DEEPEST_CONTACT_M, text
+
+
+def highest_foot(motion, qpos, model):
+    """How high the ankle of the higher foot gets, the way score.py measures a kick."""
+    data = mujoco.MjData(model)
+    heights = np.zeros((len(qpos), 2))
+    for frame, pose in enumerate(qpos):
+        data.qpos[:] = pose
+        mujoco.mj_kinematics(model, data)
+        heights[frame] = [data.body(foot).xpos[2] for foot in FEET]
+    frame, side = np.unravel_index(heights.argmax(), heights.shape)
+    return f"{heights.max():.2f} m, {('left', 'right')[side]}, at {frame / motion.fps:.1f} s"
+
+
+def show(motion, qpos, model):
+    import mujoco.viewer
+
+    data = mujoco.MjData(model)
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        while viewer.is_running():
+            for pose in qpos:
+                data.qpos[:] = pose
+                mujoco.mj_kinematics(model, data)
+                viewer.sync()
+                time.sleep(1 / motion.fps)
+                if not viewer.is_running():
+                    return
+
+
+def run_checks(motion, model):
+    qpos = poses(motion, model)
+    return {
+        "length": check_length(motion),
+        "floor": check_floor(motion, qpos, model),
+        "joint range": check_range(motion, model),
+        "joint speed": check_speed(motion),
+        "body speed": check_body(motion),
+        "self-contact": check_contact(motion, qpos, model),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("motion", help="a .csv from convert.py, a .pkl from GMR or a .npz from Isaac Lab")
+    parser.add_argument("--show", action="store_true", help="play it on the robot in a window")
+    args = parser.parse_args()
+
+    model = load_model()
+    motion = load_motion(args.motion, model)
+    results = run_checks(motion, model)
+    print(f"{args.motion}: highest foot {highest_foot(motion, poses(motion, model), model)}")
+    for name, (passed, text) in results.items():
+        print(f"  {'ok  ' if passed else 'LOOK'}  {name:<13} {text}")
+    if args.show:
+        show(motion, poses(motion, model), model)
+    if not all(passed for passed, _ in results.values()):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

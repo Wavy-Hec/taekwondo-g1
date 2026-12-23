@@ -1,0 +1,9 @@
+# downloaded or made by the tools
+mujoco_menagerie
+*.npz
+*.pkl
+*.pt
+*.mp4
+__pycache__/
+.pytest_cache/
+.venv/
