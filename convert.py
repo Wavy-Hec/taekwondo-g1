@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["mujoco>=4.1,<5", "numpy"]
 # ///
 """Turn a motion saved by GMR into a file Isaac Lab can train on.

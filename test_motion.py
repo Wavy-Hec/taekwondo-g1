@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["mujoco>=4.1,<5", "numpy", "pytest"]
 # ///
 """uv run test_motion.py"""
