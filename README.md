@@ -70,10 +70,16 @@ uv run --directory ~/isaaclab-g1 tensorboard --logdir logs/rsl_rl
 1. Film the move: phone on a tripod, 60 fps, bright light, whole body in frame the whole time.
 2. Get the body motion from the video with GVHMR. Use [this fork](https://github.com/ryanrudes/gvhmr): it installs on
    RTX 50 cards, and it brings a 60 fps video down to the 30 that GVHMR expects. The original would play it at half
-   speed. Set it up once. It asks for a free [SMPL-X](https://smpl-x.is.tue.mpg.de/) account:
+   speed. Set it up once. It needs `exiftool` to read the camera's lens from the phone's original file, or distances come
+   out wrong. It also asks for free [SMPL-X](https://smpl-x.is.tue.mpg.de/) and [SMPL](https://smpl.is.tue.mpg.de/)
+   accounts:
 
 ```bash
-git clone https://github.com/ryanrudes/gvhmr ~/gvhmr && cd ~/gvhmr && scripts/install.sh --cuda cu128
+sudo apt install libimage-exiftool-perl
+```
+
+```bash
+git clone https://github.com/ryanrudes/gvhmr ~/gvhmr && cd ~/gvhmr && scripts/install.sh --cuda cu128 -y && bin/gvhmr auth smpl
 ```
 
    Then, for every video, from `~/gvhmr`:
@@ -83,17 +89,23 @@ bin/gvhmr demo ~/taekwondo-g1/kick.mp4 -s
 ```
 
    The motion is now in `~/gvhmr/outputs/demo/kick/hmr4d_results.pt`. `-s` says that the camera stood still, and takes
-   the body's path from how it looks to the camera. If a jump comes out too high or too low, delete `outputs/demo/kick`,
-   or it shows the old result again, and add `--no-incam-world-traj`.
+   the body's path from how it looks to the camera. If a jump comes out too high or too low, delete `outputs/demo/kick`
+   and add `--no-incam-world-traj`. Delete that folder for a new video with the same name too, or it shows the old result.
 
-3. Move it onto the G1 with [GMR](https://github.com/YanjieZe/GMR). It needs GVHMR's
-   `inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz` too, in its own `assets/body_models/smplx`. From its folder:
+3. Move it onto the G1 with [GMR](https://github.com/YanjieZe/GMR), from its folder. Once, give it the body model that
+   GVHMR downloaded:
+
+```bash
+mkdir -p assets/body_models/smplx && cp ~/gvhmr/inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz assets/body_models/smplx/
+```
+
+   Then, for every motion:
 
 ```bash
 uv run scripts/gvhmr_to_robot.py --gvhmr_pred_file ~/gvhmr/outputs/demo/kick/hmr4d_results.pt --robot unitree_g1 --save_path ~/taekwondo-g1/kick.pkl
 ```
 
-4. Convert it, keeping only the seconds with the move in them, and check it:
+4. Back in `~/taekwondo-g1`, convert it, keeping only the seconds with the move in them, and check it:
 
 ```bash
 uv run convert.py kick.pkl kick.csv --start 1.5 --end 6
