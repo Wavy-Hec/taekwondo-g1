@@ -174,8 +174,18 @@ def test_a_run_without_its_checkpoints_is_not_resumed(monkeypatch):
     run = make_run()
     run.save()
     (run.results / "model_0.gif").touch()
-    with pytest.raises(SystemExit, match="checkpoints of kick are gone"):
+    with pytest.raises(SystemExit, match="no checkpoints in") as stopped:
         start(monkeypatch, "--resume", "kick")
+    assert "elete" not in stopped.value.code  # they may just be in another folder
+
+
+def test_a_missing_isaac_lab_is_not_mistaken_for_missing_checkpoints(monkeypatch):
+    run = make_run()
+    run.save()
+    (run.results / "model_0.gif").touch()
+    monkeypatch.setattr(sys, "argv", ["train.py", "--resume", "kick"])
+    with pytest.raises(SystemExit, match="Isaac Lab is not in"):
+        train.main()
 
 
 def test_a_run_that_never_got_anywhere_can_be_started_again(monkeypatch, kick):
@@ -209,9 +219,12 @@ def test_speed_ignores_the_slow_start():
     assert bench.usual_speed(output) == pytest.approx(1600)
 
 
+POSE = np.concatenate([MODEL.key("stand").qpos[:3], [0.8, 0.2, -0.4, 0.4], MODEL.key("stand").qpos[7:]])
+
+
 def make_replay(path, seconds=0.4, lost_at=-1.0):
-    """What replay.py saves, for a robot that stands still. Its joints are in another order than the model's."""
-    pose, frames = MODEL.key("stand").qpos, round(seconds * 50) + 1
+    """What replay.py saves, for a robot that keeps one pose. Its joints are in another order than the model's."""
+    pose, frames = POSE, round(seconds * 50) + 1
     body = {"body_pos_w": pose[None, :3], "body_quat_w": pose[None, 3:7], "joint_pos": pose[7:]}
     body = {name: np.tile(value, (frames, *[1] * value.ndim)) for name, value in body.items()}
     order = np.random.default_rng(0).permutation(29)
@@ -225,7 +238,7 @@ def make_replay(path, seconds=0.4, lost_at=-1.0):
 def test_a_replay_opens_like_any_other_motion(tmp_path):
     motion = load_motion(make_replay(tmp_path / "model_5000.npz"), MODEL)
     assert motion.seconds == pytest.approx(0.4)
-    np.testing.assert_allclose(poses(motion, MODEL)[0], MODEL.key("stand").qpos)
+    np.testing.assert_allclose(poses(motion, MODEL)[0], POSE)
 
 
 def test_the_gif_says_how_the_try_went(tmp_path):

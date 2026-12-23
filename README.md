@@ -167,8 +167,8 @@ Lab's own evaluation scores first tries, none of them get shoved. `score.py` giv
 moment.
 
 **Finished doesn't mean it turned.** Isaac Lab's rules only look at heights and at tilt. A robot that does the spin kick
-without spinning breaks none of them. So look at the GIF, and at the score's `turn_error_deg` and `place_error_cm`: how
-far the robot is turned away, and how far it is from its place.
+without spinning breaks none of them. So look at the GIF, and at two numbers in the score: `angle_error_deg` is how far
+the robot is turned or tilted away, and `place_error_cm` is how far it is from its place.
 
 **GIFs are not the score.** For a GIF, a checkpoint gets one calm try: no shoves, no sensor noise, a robot of normal
 weight, and average grip. Isaac Lab would end a try when the body is 25 cm too high or too low, when a hand or foot is,
@@ -179,8 +179,9 @@ gravity needs 71 cm for that. The robot can't copy it exactly, so in the GIFs it
 
 **Where the numbers come from.** 4,096 robots and 30,000 iterations are Isaac Lab's own. SuperMimic gets 2,048 robots
 and batches of 2,048 instead of Isaac Lab's 4,096, which ran out of memory on [someone else's RTX
-5080](https://github.com/rzc156/supermimic-rtx5080). A GIF comes after 0, 500, 1,000, 2,000, 4,000... iterations, so
-each one shows twice the practice of the one before. SuperMimic skips 500.
+5080](https://github.com/rzc156/supermimic-rtx5080). That run was at its best after 40,000 iterations, so that is how
+long it trains here. A GIF comes after 0, 500, 1,000, 2,000, 4,000... iterations, so each one shows twice the practice of
+the one before. SuperMimic skips 500.
 
 **Compare iterations only within a run.** In one iteration, every robot takes 24 steps with PPO and 1 with SuperMimic. A
 run with `--start-from` goes on counting where the other one stopped. With 8,192 robots, `--iterations 15000` is as much

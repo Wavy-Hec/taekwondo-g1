@@ -316,10 +316,6 @@ def main():
                 "--resume carries on with a run as it was set up. To change something, start a new one"
             )
         run = Run.load(args.resume)
-        if run.shown and not run.checkpoints():
-            raise SystemExit(
-                f"The checkpoints of {run.name} are gone. Delete {run.results} to start it again"
-            )
     elif args.motion:
         if not Path(args.motion).exists():
             raise SystemExit(f"{args.motion} doesn't exist")
@@ -347,6 +343,10 @@ def main():
         return
     if not ISAACLAB.exists():
         raise SystemExit(f"Isaac Lab is not in {ISAACLAB}. setup.sh installs it.")
+    if args.resume and run.shown and not run.checkpoints():
+        raise SystemExit(
+            f"{run.name} has no checkpoints in {ISAACLAB} any more. Start again with another --name"
+        )
     if not args.resume and (run.results / "run.json").exists():
         old = Run.load(run.name)
         if old.checkpoints() or old.shown:  # if not, it never got anywhere and can start again

@@ -13,7 +13,7 @@ If the run was trained with changed settings, add the same ones at the end. The 
 
 A try counts as finished when it breaks none of Isaac Lab's rules, and those only look at heights and at tilt. A
 robot that never turns in a spin kick can finish. So the score also says how far the robot is from where it should
-be, and how far it is turned away. These and the kick's height are averages over the tries that finished. The height
+be, and how far it is turned or tilted away. These and the kick's height are averages over the tries that finished. The height
 is that of an ankle, of the foot that goes highest in the recording.
 
 Isaac Lab's own `play --evaluate` also counts finished tries, but two things are missing from it. Training
@@ -40,7 +40,7 @@ FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
 ERRORS = {
     "error_body_pos": ("body_error_cm", 100),  # after moving and turning the recording to where the robot is
     "error_anchor_pos": ("place_error_cm", 100),
-    "error_anchor_rot": ("turn_error_deg", math.degrees(1)),
+    "error_anchor_rot": ("angle_error_deg", math.degrees(1)),
 }
 
 
@@ -126,7 +126,7 @@ def report(summary):
         )
         print(f"  pose          {summary['body_error_cm']:.1f} cm off")
         print(
-            f"  whole robot   {summary['place_error_cm']:.1f} cm from its place, {summary['turn_error_deg']:.0f}° turned away"
+            f"  whole robot   {summary['place_error_cm']:.1f} cm from its place, {summary['angle_error_deg']:.0f}° turned or tilted away"
         )
     if "most_fail_at_s" in summary:
         start = summary["most_fail_at_s"]
