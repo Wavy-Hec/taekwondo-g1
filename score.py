@@ -9,6 +9,9 @@ Then your own runs, each with the motion it was trained on:
     uv run python ~/taekwondo-g1/score.py --motion ~/taekwondo-g1/kick.csv \\
         --checkpoint logs/rsl_rl/kick/<run>/model_29999.pt --save results/kick.json
 
+If the run was trained with changed settings, add the same ones at the end. The rules and shoves stay the same
+for every score.
+
 Isaac Lab's own `play --evaluate` also counts finished tries, but two things are missing from it. Training
 shoves the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved.
 And it doesn't measure the kick.
@@ -19,39 +22,14 @@ import json
 from pathlib import Path
 
 import gymnasium as gym
-import isaaclab_tasks  # noqa: F401  (registers the tasks)
 import torch
 from isaaclab.app import add_launcher_args, launch_simulation
-from isaaclab_rl.entrypoints.backends.runner_rsl_rl import create_rsl_rl_runner, wrap_rsl_rl_env
-from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
-from isaaclab_tasks.utils import resolve_task_config
+from isaaclab_rl.entrypoints.backends.runner_rsl_rl import wrap_rsl_rl_env
 
-TASK = "Isaac-Motion-Tracking-G1"
-AGENT = "rsl_rl_cfg_entry_point"
+from tracking import ENDINGS, TASK, add_policy_args, load_policy, make_config
+from train import parse
+
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
-# Isaac Lab's rules for ending a try, from TerminationsCfg in motion_tracking_env_cfg.py
-ENDINGS = {
-    "motion_end": "finished",
-    "anchor_pos": "body too high or too low",
-    "anchor_ori": "tipped over",
-    "ee_body_pos": "hand or foot too high or too low",
-}
-
-
-def make_env(args):
-    env_cfg, agent_cfg = resolve_task_config(TASK, AGENT, overrides=[])
-    motion = env_cfg.commands.motion
-    motion.sampling_mode = "start"  # training starts tries at random points; a score needs the whole motion
-    if args.motion:
-        motion.motion_file = args.motion
-        motion.csv.header = args.motion.endswith(".csv")  # match the joints by name
-    env_cfg.scene.num_envs = args.tries
-    env_cfg.episode_length_s = 60.0  # let the motion end the try, not the clock
-    env_cfg.events.push_robot.resample_interval_on_reset = True
-    env_cfg.seed = agent_cfg.seed = args.seed
-    if args.device:
-        env_cfg.sim.device = agent_cfg.device = args.device
-    return env_cfg, agent_cfg
 
 
 @torch.inference_mode()
@@ -141,24 +119,19 @@ def main():
     parser.add_argument(
         "--checkpoint", required=True, help="a model_*.pt file, or 'pretrained' for the ready-made jump"
     )
-    parser.add_argument(
-        "--motion", help="the .csv or .npz it was trained on; leave out for the ready-made jump"
-    )
+    add_policy_args(parser)
     parser.add_argument("--tries", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--save", type=Path, help="also write the score to this .json file")
     add_launcher_args(parser)
-    args = parser.parse_args()
+    args, settings = parse(parser)
 
-    env_cfg, agent_cfg = make_env(args)
+    env_cfg, agent_cfg = make_config(args, args.tries, settings)
+    env_cfg.seed = agent_cfg.seed = args.seed
+    env_cfg.events.push_robot.resample_interval_on_reset = True
     with launch_simulation(env_cfg, args):
-        checkpoint = args.checkpoint
-        if checkpoint == "pretrained":
-            checkpoint = resolve_published_checkpoint("rsl_rl", TASK, env_cfg, AGENT)
         env = wrap_rsl_rl_env(gym.make(TASK, cfg=env_cfg), agent_cfg)
-        runner = create_rsl_rl_runner(env, agent_cfg, inference=True)
-        runner.load(checkpoint, map_location=agent_cfg.device)
-        policy = runner.get_inference_policy(device=env.unwrapped.device)
+        policy, _ = load_policy(args.checkpoint, env, agent_cfg)
         summary = summarize(run_tries(env, policy))
         report(summary)
         if args.save:
