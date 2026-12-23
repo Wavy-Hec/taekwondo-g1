@@ -37,9 +37,11 @@ def make_config(args, robots, settings):
     env_cfg, agent_cfg = resolve_task_config(TASK, trainer.agent, overrides=[*trainer.settings, *settings])
     standard, _ = resolve_task_config(TASK, trainer.agent, overrides=trainer.settings)
     env_cfg.terminations, env_cfg.events = standard.terminations, standard.events
-    for name, sensor in vars(standard.observations.policy).items():
-        if hasattr(sensor, "noise"):
-            getattr(env_cfg.observations.policy, name).noise = sensor.noise
+    sensors, usual = env_cfg.observations.policy, standard.observations.policy
+    sensors.enable_corruption = usual.enable_corruption  # the switch for all sensor noise
+    for name, sensor in vars(usual).items():
+        if hasattr(sensor, "noise") and getattr(sensors, name):  # unless it was trained without this sensor
+            getattr(sensors, name).noise = sensor.noise
     for name in ("pose_range", "velocity_range", "joint_position_range"):
         setattr(env_cfg.commands.motion, name, getattr(standard.commands.motion, name))
 
