@@ -41,7 +41,7 @@ def on_the_floor(motion, model):
 
 
 def save(motion, path):
-    if motion.fps != 30:
+    if abs(motion.fps - 30) > 0.5:
         raise SystemExit(
             f"This clip runs at {motion.fps:g} fps. GMR saves 30, and Isaac Lab expects 30 from a CSV."
         )

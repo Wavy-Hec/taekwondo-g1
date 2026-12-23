@@ -58,6 +58,15 @@ def test_a_csv_without_names_is_refused(tmp_path):
         load_motion(tmp_path / "plain.csv", MODEL)
 
 
+def test_only_clips_at_30_fps_are_saved(tmp_path):
+    motion = standing()
+    motion.fps = 29.925  # GMR writes this for motion capture when the number of frames doesn't divide by 4
+    save(motion, tmp_path / "kick.csv")
+    motion.fps = 50.0
+    with pytest.raises(SystemExit, match="50 fps"):
+        save(motion, tmp_path / "kick.csv")
+
+
 def test_gmr_files_load(tmp_path):
     motion = standing()
     saved = {"fps": 30, "root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
