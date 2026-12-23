@@ -18,7 +18,9 @@ stop() { printf '\nStopped: %s\n' "$*" >&2 && exit 1; }
 say "Checking the computer"
 command -v git >/dev/null || stop "git is missing. Install it with: sudo apt install git"
 command -v curl >/dev/null || stop "curl is missing. Install it with: sudo apt install curl"
-command -v uv >/dev/null || stop "uv is missing. Install it with: curl -LsSf https://astral.sh/uv/install.sh | sh"
+command -v uv >/dev/null ||
+    stop "uv is missing. Install it with: curl -LsSf https://astral.sh/uv/install.sh | sh
+Then open a new terminal, which knows where uv is, and run this again"
 command -v nvidia-smi >/dev/null || stop "nvidia-smi is missing, so there is no NVIDIA driver"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1)"
@@ -28,13 +30,17 @@ oldest="$(printf '%s\n%s\n' "$driver" "$driver_needed" | sort -V | head -n 1)"
 say "The G1's 3D model"
 cd "$here"
 if [ ! -f mujoco_menagerie/unitree_g1/g1.xml ]; then
+    rm -rf mujoco_menagerie # in case an earlier download was cut short
     git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie
     git -C mujoco_menagerie sparse-checkout set unitree_g1
 fi
 
 say "The spin kick recording"
 clips=https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/Motions/G1/v1
-[ -f g1_spinkick.npz ] || curl --fail --location --output g1_spinkick.npz "$clips/g1_spinkick.npz"
+if [ ! -f g1_spinkick.npz ]; then
+    curl --fail --location --output g1_spinkick.npz.part "$clips/g1_spinkick.npz"
+    mv g1_spinkick.npz.part g1_spinkick.npz
+fi
 
 say "Isaac Lab, in $isaaclab"
 if [ ! -d "$isaaclab/.git" ]; then
