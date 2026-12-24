@@ -1,4 +1,3 @@
-# Runs the tests on GitHub after every push, so that a mistake shows up before a night of training
 name: tests
 on: push
 permissions:
@@ -11,10 +10,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: false # it looks for a uv.lock or requirements.txt, and there is none here
-      - name: Install what drawing needs on a computer without a screen
+          enable-cache: false # it needs a uv.lock or requirements.txt
+      - name: Install EGL, to draw without a screen
         run: sudo apt-get update && sudo apt-get install --yes libegl1 libgl1-mesa-dri
-      - name: Download the G1's 3D model, as setup.sh does
+      - name: Download the G1's 3D model
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie
           git -C mujoco_menagerie sparse-checkout set unitree_g1
