@@ -1,135 +1,84 @@
 """The G1 and its motions, shared by convert.py, check.py and render.py.
 
-A motion is the robot's position and direction plus its 29 joint angles, frame by frame. Isaac Lab's
-ready-made clips list the joints in a different order than GMR does, so each joint is looked up by name.
+A motion is a table with a row for every frame, the way MuJoCo wants it: the robot's position, its direction as w x y z,
+and the angles of its 29 joints, in meters and radians.
 """
 
-import csv
 import pickle
-from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import mujoco
 import numpy as np
 
-MODEL = Path(__file__).parent / "mujoco_menagerie" / "unitree_g1" / "g1.xml"
-ROOT_COLUMNS = ["root_x", "root_y", "root_z", "root_qx", "root_qy", "root_qz", "root_qw"]
+MODEL_FILE = Path(__file__).parent / "mujoco_menagerie" / "unitree_g1" / "g1.xml"
+if not MODEL_FILE.exists():
+    raise SystemExit(f"{MODEL_FILE} is missing. setup.sh downloads it")
+MODEL = mujoco.MjModel.from_xml_path(str(MODEL_FILE))
+JOINTS = [MODEL.joint(i).name for i in range(1, MODEL.njnt)]  # joint 0 is the robot moving through the world
+COLUMNS = ["root_x", "root_y", "root_z", "root_qw", "root_qx", "root_qy", "root_qz", *JOINTS]
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
 
 
-@dataclass
-class Motion:
+class Motion(NamedTuple):
     fps: float
-    root_pos: np.ndarray  # frames x 3, meters, z up
-    root_quat: np.ndarray  # frames x 4, x y z w
-    joints: np.ndarray  # frames x 29, radians, in joint_names' order
-    joint_names: list[str]
-
-    def __len__(self):
-        return len(self.root_pos)
+    qpos: np.ndarray
 
     @property
     def seconds(self):
-        return (len(self) - 1) / self.fps
+        return (len(self.qpos) - 1) / self.fps
 
 
-def load_model(path=MODEL):
-    if not Path(path).exists():
-        raise SystemExit(f"The G1 model is not at {path}. The README's setup downloads it.")
-    return mujoco.MjModel.from_xml_path(str(path))
+def load_motion(path, prefix=""):
+    """Read a .pkl from GMR, a .csv from convert.py, or a .npz from Isaac Lab, KungfuAthleteBot or replay.py.
 
-
-def model_joints(model):
-    """The model's 29 joints in its own order: left leg, right leg, waist, left arm, right arm."""
-    names = [model.joint(i).name for i in range(model.njnt)]
-    return [name for name in names if model.joint(name).type != mujoco.mjtJoint.mjJNT_FREE]
-
-
-def first_twice(frames):
-    """GMR leaves out a video's first picture. With the second one twice, the motion's time is the video's again."""
-    return np.concatenate([frames[:1], frames])
-
-
-def load_motion(path, model):
-    """Read a motion from GMR (.pkl), from convert.py (.csv), or from Isaac Lab or KungfuAthleteBot (.npz)."""
+    They list the joints in different orders, so every joint is looked up by its name. replay.py's files also have the
+    motion that the robot followed, with the prefix "motion_".
+    """
     path = Path(path)
     if path.suffix == ".pkl":
-        with open(path, "rb") as file:
-            data = pickle.load(file)
-        # GMR moves this same model, so its joints come in the model's order
-        parts = (first_twice(data[key]) for key in ("root_pos", "root_rot", "dof_pos"))
-        motion = Motion(float(data["fps"]), *parts, model_joints(model))
-    elif path.suffix == ".npz":
-        data = np.load(path)
-        fps = float(np.ravel(data["fps"])[0])
-        if "qpos" in data:  # KungfuAthleteBot's clips, made with GMR: see poses() for the order
-            qpos = first_twice(data["qpos"])
-            motion = Motion(fps, qpos[:, :3], qpos[:, [4, 5, 6, 3]], qpos[:, 7:], model_joints(model))
-        else:
-            root = list(data["body_names"]).index("pelvis")
-            quat = data["body_quat_w"][:, root][:, [1, 2, 3, 0]]  # stored as w x y z
-            names = [str(name) for name in data["joint_names"]]
-            motion = Motion(fps, data["body_pos_w"][:, root], quat, data["joint_pos"], names)
-    elif path.suffix == ".csv":
-        with open(path, newline="") as file:
-            header = next(csv.reader(file))
-        if header[:7] != ROOT_COLUMNS:
-            raise SystemExit(f"{path} has no joint names in it. Make it again with convert.py.")
-        rows = np.loadtxt(path, delimiter=",", skiprows=1)
-        motion = Motion(30.0, rows[:, :3], rows[:, 3:7], rows[:, 7:], header[7:])
-    else:
-        raise SystemExit(f"{path.name}: expected a .pkl, .csv or .npz file")
-    if motion.joints.shape != (len(motion), len(motion.joint_names)):
-        raise SystemExit(
-            f"{path.name}: {motion.joints.shape[1]} joint columns, {len(motion.joint_names)} names"
-        )
-    missing = set(model_joints(model)) - set(motion.joint_names)
-    if missing:
-        raise SystemExit(f"{path.name} is missing these joints: {', '.join(sorted(missing))}")
-    return motion
+        data = pickle.loads(path.read_bytes())
+        quat = data["root_rot"][:, [3, 0, 1, 2]]
+        return Motion(data["fps"], first_twice(np.hstack([data["root_pos"], quat, data["dof_pos"]])))
+    if path.suffix == ".csv":
+        with open(path) as file:
+            names = file.readline().strip().split(",")
+            if "root_x" not in names:
+                raise SystemExit(f"{path} has no joint names in it. Make it again with convert.py")
+            table = np.loadtxt(file, delimiter=",")
+        return Motion(30, table[:, [names.index(name) for name in COLUMNS]])
+    if path.suffix != ".npz":
+        raise SystemExit(f"{path}: expected a .pkl, .csv or .npz file")
+    data = np.load(path)
+    fps = data["fps"].item()
+    if "qpos" in data:  # KungfuAthleteBot made its clips with GMR
+        return Motion(fps, first_twice(data["qpos"]))
+    pelvis, names = list(data["body_names"]).index("pelvis"), list(data["joint_names"])
+    position, quat = data[prefix + "body_pos_w"][:, pelvis], data[prefix + "body_quat_w"][:, pelvis]
+    joints = data[prefix + "joint_pos"][:, [names.index(name) for name in JOINTS]]
+    return Motion(fps, np.hstack([position, quat, joints]))
 
 
-def poses(motion, model):
-    """Every frame as one row of MuJoCo's qpos: position, direction as w x y z, then the joints."""
-    qpos = np.zeros((len(motion), model.nq))
-    qpos[:, :3] = motion.root_pos
-    qpos[:, 3:7] = motion.root_quat[:, [3, 0, 1, 2]]
-    for column, name in enumerate(motion.joint_names):
-        qpos[:, model.joint(name).qposadr[0]] = motion.joints[:, column]
-    return qpos
+def first_twice(qpos):
+    """GMR leaves out a video's first picture. With the second one twice, the motion's time is the video's again."""
+    return np.vstack([qpos[:1], qpos])
 
 
-def sole_heights(qpos, model):
-    """How high the lowest point of each foot is, in meters: frames x (left, right)."""
-    data = mujoco.MjData(model)
-    soles = []
+def play(motion):
+    """Put the robot in the pose of every frame. MuJoCo then knows where its parts are and which ones touch."""
+    data = mujoco.MjData(MODEL)
+    for qpos in motion.qpos:
+        data.qpos[:] = qpos
+        mujoco.mj_forward(MODEL, data)
+        yield data
+
+
+def foot_height(motion):
+    """How high the lowest point of the feet is in every frame, in meters."""
+    heights = []
     for foot in FEET:
-        body = model.body(foot).id
-        geom = next(
-            g
-            for g in range(model.ngeom)
-            if model.geom_bodyid[g] == body and model.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH
-        )
-        mesh = model.geom_dataid[geom]
-        first = model.mesh_vertadr[mesh]
-        soles.append((geom, model.mesh_vert[first : first + model.mesh_vertnum[mesh]]))
-    heights = np.zeros((len(qpos), 2))
-    for frame, pose in enumerate(qpos):
-        data.qpos[:] = pose
-        mujoco.mj_kinematics(model, data)
-        for side, (geom, vertices) in enumerate(soles):
-            up = data.geom_xmat[geom].reshape(3, 3)[2]
-            heights[frame, side] = (vertices @ up).min() + data.geom_xpos[geom][2]
-    return heights
-
-
-def center_heights(qpos, model):
-    """How high the robot's center of mass is in every frame, in meters."""
-    data = mujoco.MjData(model)
-    heights = np.zeros(len(qpos))
-    for frame, pose in enumerate(qpos):
-        data.qpos[:] = pose
-        mujoco.mj_kinematics(model, data)
-        mujoco.mj_comPos(model, data)
-        heights[frame] = data.subtree_com[0][2]
-    return heights
+        geom, mesh = MODEL.body(foot).geomadr[0], MODEL.mesh(foot)
+        points = MODEL.mesh_vert[mesh.vertadr[0] :][: mesh.vertnum[0]]
+        # the last row of a rotation turns points into heights
+        heights.append([data.geom_xpos[geom][2] + (points @ data.geom_xmat[geom][6:]).min() for data in play(motion)])
+    return np.min(heights, axis=0)
