@@ -8,7 +8,8 @@
 A run shows up once train.py has scored it. The best one is the one that finishes the most tries. Roughly are those
 that got to the end too, but with a hand or foot too high or too low on the way. They only decide a tie. The other
 numbers are averages over all tries that got to the end: how high the foot gets, how far off the pose is, how far the
-robot is from its place, and how far it is turned or tilted away. The hours are the time it took to train that far.
+robot is from its place, and how far it is turned or tilted away at the worst moment. The hours are the time it took to
+train that far.
 
 The GIFs are in results, named after the motion, with the best run first.
 """
@@ -34,7 +35,8 @@ def scored_runs():
                 runs.append((train.Run.load(name), score))
             else:
                 print(
-                    f"{name} has an older kind of score. To score it again: uv run train.py --resume {name}"
+                    f"{name} has an older kind of score. To score it again: uv run train.py --resume {name}\n"
+                    "  If it was stopped early, that trains on first. Press Ctrl+C once to skip that"
                 )
     return sorted(runs, key=lambda pair: (pair[0].motion, -share(pair[1]), -pair[1]["finished_roughly"]))
 
@@ -63,7 +65,7 @@ def row(run, score):
     foot = pose = place = angle = "-"
     if "kick_height_m" in score:  # if any try got to the end
         foot, pose = f"{score['kick_height_m']:.2f} m", f"{score['body_error_cm']:.1f} cm"
-        place, angle = f"{score['place_error_cm']:.0f} cm", f"{score['angle_error_deg']:.0f}°"
+        place, angle = f"{score['place_error_cm']:.0f} cm", f"{score['worst_angle_deg']:.0f}°"
     last = train.number(score["checkpoint"])
     how = [run.trainer, f"{run.robots:,} robots", f"{last + 1 - run.first:,} iterations"]
     how += [f"from {run.start_from}"] if run.start_from else []

@@ -13,13 +13,14 @@ If the run was trained with changed settings, add the same ones at the end. The 
 
 A try is finished when it gets to the end of the motion and breaks none of Isaac Lab's rules. It is finished roughly
 when it gets there too, but a hand or foot was more than 25 cm too high or too low on the way. In a fast kick, being
-a moment late is enough for that. Any other try ends early, because the body was too high, too low, or tilted
-differently than the motion. A fall can even be so violent that the robot's simulation breaks. That has its own line.
+a moment late is enough for that. Any other try ends early, because the body was more than 25 cm too high or too low, or
+tilted very differently than the motion: by 78° if the motion stands upright. A fall can even be so violent that the
+robot's simulation breaks. That has its own line.
 
-These rules only look at heights and at tilt, so a robot that never turns in a spin kick can finish. That's why the
-score also says how far the robot is from where it should be, and how far it is turned or tilted away. These and the
-kick's height are averages over all tries that got to the end. The height is that of an ankle, of the foot that goes
-highest in the recording.
+These rules only look at heights and at tilt, so a robot that never turns in a spin kick can finish, and so can one that
+skips a bow. That's why the score also says how far the robot is from where it should be, and when it is turned or
+tilted away the most. These and the kick's height are averages over all tries that got to the end. The height is that of
+an ankle, of the foot that goes highest in the recording.
 
 Isaac Lab's own `play --evaluate` also counts finished tries, but some things are missing from it. Training shoves
 the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved. It ends every try
@@ -40,12 +41,10 @@ from tracking import ENDINGS, LIMBS, TASK, add_policy_args, breaks, load_policy,
 from train import parse
 
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
-# what Isaac Lab measures in every step (_update_metrics in commands.py), what the score calls it, and what turns
-# it into cm or degrees
+# distances that Isaac Lab measures in every step (_update_metrics in commands.py), and what the score calls them
 ERRORS = {
-    "error_body_pos": ("body_error_cm", 100),  # after moving and turning the recording to where the robot is
-    "error_anchor_pos": ("place_error_cm", 100),
-    "error_anchor_rot": ("angle_error_deg", math.degrees(1)),
+    "error_body_pos": "body_error_cm",  # after moving and turning the recording to where the robot is
+    "error_anchor_pos": "place_error_cm",
 }
 
 
@@ -71,6 +70,7 @@ def run_tries(env, policy, limbs):
     running = torch.ones(task.num_envs, dtype=torch.bool, device=task.device)
     peak = torch.zeros(task.num_envs, len(FEET), device=task.device)
     errors = {name: torch.zeros(task.num_envs, device=task.device) for name in ERRORS}
+    angles = torch.zeros(command.motion.time_step_total + 1, task.num_envs, device=task.device)
     steps, wrong_at = (torch.zeros(task.num_envs, device=task.device) for _ in range(2))
     endings = {rule: torch.zeros_like(running) for rule in ENDINGS}
     off = torch.zeros_like(running)  # whether a hand or foot was too high or too low at any moment
@@ -88,6 +88,7 @@ def run_tries(env, policy, limbs):
         peak[running] = torch.maximum(peak[running], heights[running])
         for name, total in errors.items():
             total[running] += command.metrics[name][running]
+        angles[step, running] = command.metrics["error_anchor_rot"][running]
         steps[running] += 1
         if not running.any():
             break
@@ -101,6 +102,7 @@ def run_tries(env, policy, limbs):
         "kick": peak[:, kicking],
         "recorded_kick": recording[:, kicking].max().item(),
         "errors": {name: total / steps.clamp(min=1) for name, total in errors.items()},
+        "angles": angles,  # how far each robot is turned or tilted away, in every step
     }
 
 
@@ -118,8 +120,12 @@ def summarize(tries):
     }
     if to_the_end.any():
         summary["kick_height_m"] = round(tries["kick"][to_the_end].mean().item(), 3)
-        for name, (result, scale) in ERRORS.items():
-            summary[result] = round(scale * tries["errors"][name][to_the_end].mean().item(), 1)
+        for name, result in ERRORS.items():
+            summary[result] = round(100 * tries["errors"][name][to_the_end].mean().item(), 1)
+        # the average of all tries in every step. An average over the steps would hide a bow that all of them skip
+        angles = tries["angles"][:, to_the_end].mean(dim=1)
+        summary["worst_angle_deg"] = round(math.degrees(angles.max().item()), 1)
+        summary["worst_angle_at_s"] = round(tries["seconds"] * angles.argmax().item() / (len(angles) - 1), 1)
     summary["recorded_kick_height_m"] = round(tries["recorded_kick"], 3)
     if not finished.all():
         half_seconds = (tries["wrong_at"][~finished] * 2).long()
@@ -139,11 +145,12 @@ def report(summary):
         print(f"  {number:>5}  {100 * number / count:5.1f}%  {result}")
     if "kick_height_m" in summary:
         kick, recorded = summary["kick_height_m"], summary["recorded_kick_height_m"]
-        place, angle = summary["place_error_cm"], summary["angle_error_deg"]
         print("\n  in the tries that got to the end, on average")
         print(f"  highest foot  {kick:.2f} m, {recorded:.2f} m in the recording")
         print(f"  pose          {summary['body_error_cm']:.1f} cm off")
-        print(f"  whole robot   {place:.1f} cm from its place, {angle:.0f}° turned or tilted away")
+        print(f"  whole robot   {summary['place_error_cm']:.1f} cm from its place")
+        angle, moment = summary["worst_angle_deg"], summary["worst_angle_at_s"]
+        print(f"  direction     turned or tilted away by up to {angle:.0f}°, at {moment:.1f} s")
     if "most_go_wrong_at_s" in summary:
         start = summary["most_go_wrong_at_s"]
         print(f"\n  most go wrong between {start:.1f} and {start + 0.5:.1f} s")
@@ -157,8 +164,8 @@ def main():
         "--checkpoint", required=True, help="a model_*.pt file, or 'pretrained' for the ready-made jump"
     )
     add_policy_args(parser)
-    parser.add_argument("--tries", type=int, default=1000)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--tries", type=int, default=1000, help="%(default)s")
+    parser.add_argument("--seed", type=int, default=42, help="the random numbers to start with (%(default)s)")
     parser.add_argument("--save", type=Path, help="also write the score to this .json file")
     add_launcher_args(parser)
     args, settings = parse(parser)

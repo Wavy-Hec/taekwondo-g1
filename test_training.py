@@ -249,15 +249,23 @@ def test_an_error_that_keeps_coming_ends_the_training(isaac_lab):
     assert isaac_lab == []
 
 
-def test_settings_can_follow_the_numbers_of_robots(monkeypatch):
+@pytest.mark.parametrize(
+    ("trainer", "robots", "hours", "iterations"),
+    [("ppo", 4096, 20, 30_000), ("ppo", 8192, 10, 15_000), ("supermimic", 4096, 0.6, 20_000)],
+)
+def test_every_number_of_robots_gets_the_same_practice(
+    monkeypatch, capsys, trainer, robots, hours, iterations
+):
     tried = []
-    monkeypatch.setattr(bench, "measure", lambda *what: tried.append(what) or (1000, 1.0))
-    monkeypatch.setattr(sys, "argv", ["bench.py", "--robots", "4096", "8192", "agent.seed=7"])
+    monkeypatch.setattr(bench, "measure", lambda *what: tried.append(what) or (10 * robots, 1.0))
+    monkeypatch.setattr(
+        sys, "argv", ["bench.py", "--trainer", trainer, "--robots", str(robots), "agent.seed=7"]
+    )
     bench.main()
-    assert [(robots, settings) for _, robots, _, settings in tried] == [
-        (4096, ["agent.seed=7"]),
-        (8192, ["agent.seed=7"]),
-    ]
+    assert tried == [(train.TRAINERS[trainer], robots, "cuda:0", ["agent.seed=7"])]
+    row = capsys.readouterr().out.splitlines()[1]
+    assert f" {hours:.1f} h " in row
+    assert row.endswith(f"--trainer {trainer} --robots {robots} --iterations {iterations}")
 
 
 def make_log(run, stamp, iterations, seconds):
@@ -297,7 +305,7 @@ def score(name, finished, roughly=0, motion="kick.csv", settings=(), **more):
             "kick_height_m": 1.38,
             "body_error_cm": 4.1,
             "place_error_cm": 20.4,
-            "angle_error_deg": 6.2,
+            "worst_angle_deg": 21.7,
         }
     (run.results / "score.json").write_text(json.dumps(result | {"recorded_kick_height_m": 1.4}))
     return run
@@ -318,6 +326,7 @@ def test_runs_are_compared_with_the_best_on_top(capsys):
     assert " 9.5  best: ppo, 4,096 robots, 30,000 iterations" in best
     assert plain.split()[:2] == ["91.0%", "0.0%"]
     assert sloppy.split()[:4] == ["0.0%", "80.0%", "1.38", "m"]  # its kick still counts
+    assert " 22° " in sloppy
     assert hopeless.split()[:3] == ["0.0%", "0.0%", "-"] and "agent.seed=7" in hopeless
     assert "other" in punch and "50.0%" in punch
 
@@ -329,7 +338,9 @@ def test_an_older_score_does_not_stop_the_comparison(capsys):
         json.dumps({k: v for k, v in json.loads(file.read_text()).items() if k != "finished_roughly"})
     )
     assert [run.name for run, _ in compare.scored_runs()] == ["new"]
-    assert "uv run train.py --resume old" in capsys.readouterr().out
+    told = capsys.readouterr().out
+    assert "uv run train.py --resume old" in told
+    assert "Ctrl+C" in told  # because that trains on, if the run was stopped early
 
 
 def test_side_by_side_gifs_of_several_runs_say_which_is_which(tmp_path):

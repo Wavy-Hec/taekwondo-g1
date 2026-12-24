@@ -6,9 +6,10 @@
     uv run bench.py                       # tries 2048, 4096, 8192 and 16384
     uv run bench.py --robots 4096 6144    # or your own numbers
 
-It trains each number of robots on the spin kick for 60 iterations with Isaac Lab's own benchmark, and prints how much
-practice they get per second and how much of the card's memory is in use. The number with the most steps per second
-that still fits is a good first choice. With twice the robots, half the iterations give the same amount of practice.
+It trains each number of robots on the spin kick for 60 iterations with Isaac Lab's own benchmark, and measures the last
+30 of them. Every row is for the same amount of practice: twice the robots only need half the iterations. The row with
+the fewest hours gets there first, and ends with what to give train.py. If two are close, take the one with fewer
+robots, because PPO then changes its policy more often.
 
 Settings for Isaac Lab go at the end, to see if one makes training faster:
 
@@ -61,22 +62,25 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--robots", type=int, nargs="+", default=[2048, 4096, 8192, 16384])
-    parser.add_argument("--trainer", choices=TRAINERS, default="ppo")
-    parser.add_argument("--device", default="cuda:0")
+    parser.add_argument(
+        "--robots", type=int, nargs="+", default=[2048, 4096, 8192, 16384], help="the numbers to try"
+    )
+    parser.add_argument("--trainer", choices=TRAINERS, default="ppo", help="how to train (%(default)s)")
+    parser.add_argument("--device", default="cuda:0", help="where to train (%(default)s)")
     args, settings = parse(parser)
 
     trainer = TRAINERS[args.trainer]
-    full = f"{trainer.iterations:,} iterations"
-    print(f"{'robots':>7} {'steps per second':>17} {'card memory':>12} {full:>18}")
+    practice = trainer.robots * trainer.iterations
+    print(f"{'robots':>7} {'steps per second':>17} {'card memory':>12} {'training':>10}  for train.py")
     for robots in args.robots:
         result = measure(trainer, robots, args.device, settings)
         if result is None:
             print(f"{robots:>7,}  didn't work, see above. If it ran out of memory, this is too many")
             break
         speed, memory = result
-        hours = robots * trainer.steps * trainer.iterations / speed / 3600
-        print(f"{robots:>7,} {speed:>17,.0f} {memory:>9.1f} GB {hours:>16.1f} h", flush=True)
+        hours = practice * trainer.steps / speed / 3600
+        options = f"--trainer {args.trainer} --robots {robots} --iterations {round(practice / robots)}"
+        print(f"{robots:>7,} {speed:>17,.0f} {memory:>9.1f} GB {hours:>8.1f} h  {options}", flush=True)
 
 
 if __name__ == "__main__":
