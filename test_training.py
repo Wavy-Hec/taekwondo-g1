@@ -426,6 +426,16 @@ def test_the_gif_of_a_plain_motion_shows_the_time(tmp_path):
     assert clip.status(0.2) == ("0.20 s", render.BLACK)
 
 
+def test_the_robot_looks_the_same_everywhere_on_the_floor():
+    stage, pictures = render.Stage(size=240), []
+    for forward in (0, 3):
+        pose = MODEL.key("stand").qpos + forward * np.eye(MODEL.nq)[0]
+        stage.aim(pose[None], angle=40)
+        pictures.append(np.asarray(stage.picture(pose, None), dtype=float))
+    different = np.abs(pictures[0] - pictures[1]).max(axis=2) > 20
+    assert different.sum() < 20  # of 57,600 pixels. Without its shadow it would be hundreds
+
+
 def test_the_gif_reaches_the_end_of_the_motion(tmp_path):
     # 0.42 s falls between two of the GIF's pictures, which are 0.04 s apart
     take = render.Take(make_replay(tmp_path / "model_0.npz", seconds=0.42), MODEL)

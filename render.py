@@ -9,7 +9,8 @@
     uv run render.py results/spinkick/model_*.npz --together results/spinkick/progress.gif
 
 In a checkpoint's GIF the see-through blue robot is the recording it tries to follow. Each GIF is saved next to its
-file, or with --together all of them play side by side in one GIF.
+file, or with --together all of them play side by side in one GIF. They play at real speed, and the last picture stays
+for 1.5 seconds.
 """
 
 import argparse
@@ -96,13 +97,17 @@ class Stage:
             width=64,
             height=64,
         )
-        spec.worldbody.add_light(
-            type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL, pos=[0, 0, 4], dir=[0, 0, -1], diffuse=[0.4] * 3
-        )
         spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.05], rgba=FLOOR)
         for prefix in ("robot_", "ghost_"):
             robot = mujoco.MjSpec.from_file(str(MODEL))
             spec.attach(robot, prefix=prefix, frame=spec.worldbody.add_frame())
+        spec.body("robot_pelvis").add_light(  # it moves along, because it only makes shadows up to 1.5 m away
+            mode=mujoco.mjtCamLight.mjCAMLIGHT_TRACK,
+            type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+            pos=[0, 0, 4],
+            dir=[0, 0, -1],
+            diffuse=[0.4] * 3,
+        )
         self.model = spec.compile()
         self.data = mujoco.MjData(self.model)
         self.renderer = mujoco.Renderer(self.model, size, size)
@@ -112,7 +117,8 @@ class Stage:
         self.ghost = [geom for geom, body in enumerate(bodies) if body.startswith("ghost_")]
         self.model.geom_matid[self.ghost] = -1  # its own color instead of the robot's
         self.model.geom_rgba[self.ghost] = GHOST
-        self.model.geom_castshadow[self.ghost] = 0
+        # only the robot casts a shadow. The floor's own would leave dark lines and dots on it
+        self.model.geom_castshadow[:] = [body.startswith("robot_") for body in bodies]
 
     def aim(self, path, angle):
         """Stand far enough away to see the whole path. At angle 0 the robot starts out facing the camera."""
