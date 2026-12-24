@@ -4,7 +4,7 @@
 """Train the G1 on a motion: a whole night's work in one command.
 
     uv run train.py g1_spinkick.npz --name spinkick
-    uv run train.py kick.csv --robots 8192           # as many robots as bench.py found best
+    uv run train.py kick.csv --robots 8192 --iterations 15000   # the numbers from bench.py
     uv run train.py kick.csv --start-from spinkick   # begin with what another run learned
     uv run train.py kick.csv --trainer supermimic    # Isaac Lab's new, much faster but experimental method
     uv run train.py --resume spinkick                # carry on with a run that was stopped, or finish it
@@ -14,7 +14,7 @@ What it does:
 
 1. Isaac Lab trains. Everything it prints goes to a log in results/<name>.
 2. Meanwhile, GIFs of what the robot can do so far appear in results/<name>: after 0, 500, 1,000, 2,000, 4,000...
-   iterations (SuperMimic starts at 1,000). The processor plays these tries, so the graphics card can keep training.
+   iterations (SuperMimic skips 500). The processor plays these tries, so the graphics card can keep training.
 3. At the end it plays the last checkpoint, makes progress.gif out of all of them, and scores 1,000 tries.
 
 Ctrl+C stops the training early and goes straight to step 3, with the last checkpoint. The iterations after it are
