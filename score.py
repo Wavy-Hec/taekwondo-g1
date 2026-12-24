@@ -13,7 +13,8 @@ If the run was trained with changed settings, add the same ones at the end. The 
 
 A try is finished when it gets to the end of the motion and breaks none of Isaac Lab's rules. It is finished roughly
 when it gets there too, but a hand or foot was more than 25 cm too high or too low on the way. In a fast kick, being
-a moment late is enough for that. Any other try ends early: the body was too high or too low, or it tipped over.
+a moment late is enough for that. Any other try ends early, because the body was too high, too low, or tilted
+differently than the motion. A fall can even be so violent that the robot's simulation breaks. That has its own line.
 
 These rules only look at heights and at tilt, so a robot that never turns in a spin kick can finish. That's why the
 score also says how far the robot is from where it should be, and how far it is turned or tilted away. These and the

@@ -56,7 +56,8 @@ class Take:
             )
             self.recording = poses(recording, model)
             self.title = f"{int(data['iteration']):,} iterations"
-            self.lost_at, self.off_at = float(data["lost_at"]), float(data["off_at"])
+            self.lost_at = float(data["lost_at"])
+            self.off_at = float(data.get("off_at", -1))  # older replays don't say
 
     def status(self, seconds):
         """The line under the title: a clock for a plain motion, and for a try how it went once that is clear."""

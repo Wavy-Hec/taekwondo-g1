@@ -10,6 +10,7 @@ These run without Isaac Lab. score.py and replay.py need it, so setup.sh tries t
 import json
 import sys
 import zipfile
+from datetime import timedelta
 
 import numpy as np
 import pytest
@@ -71,6 +72,15 @@ def test_a_fresh_run_trains_from_nothing():
     assert command[-1] == "agent.seed=7"  # what the user adds comes last, so that it wins
 
 
+def test_ppo_survives_a_broken_simulation():
+    command = make_run().train_command("now")
+    assert option(command, "--external_callback") == "tracking.protect"
+    assert command[:2] == ["env", f"PYTHONPATH={train.HERE}"]  # where Isaac Lab finds tracking.py
+    run = make_run()
+    run.trainer = "supermimic"  # refuses rules it doesn't know
+    assert "--external_callback" not in run.train_command("now")
+
+
 def test_a_resumed_run_trains_only_what_is_left():
     run = make_run()
     make_checkpoints(run, "a", [0, 500, 1000, 12_500])  # 12,501 iterations done
@@ -128,7 +138,7 @@ def test_a_policy_only_starts_from_one_trained_the_same_way():
 def start(monkeypatch, *words):
     """Run train.py with these words, but only write down what it would do."""
     did = []
-    monkeypatch.setattr(train, "train", lambda run, stamp: did.append("train"))
+    monkeypatch.setattr(train, "train", lambda run: did.append("train"))
     monkeypatch.setattr(train, "finish", lambda run: did.append("finish"))
     monkeypatch.setattr(sys, "argv", ["train.py", *map(str, words)])
     train.ISAACLAB.mkdir(exist_ok=True)
@@ -195,6 +205,50 @@ def test_a_run_that_never_got_anywhere_can_be_started_again(monkeypatch, kick):
     assert start(monkeypatch, kick) == ["train", "finish"]
 
 
+@pytest.fixture
+def isaac_lab(monkeypatch):
+    """Stands in for the training. Each start takes the next plan: the checkpoints it saves, and its exit code."""
+    plans = []
+
+    class Training:
+        def __init__(self, command, **options):
+            numbers, self.returncode = plans.pop(0)
+            folder = train.ISAACLAB / train.Run.load("kick").folders[-1]
+            folder.mkdir(parents=True, exist_ok=True)
+            for number in numbers:
+                zipfile.ZipFile(folder / f"model_{number}.pt", "w").close()
+
+        def poll(self):
+            return self.returncode
+
+    train.ISAACLAB.mkdir()
+    monkeypatch.setattr(train.subprocess, "Popen", Training)
+    monkeypatch.setattr(train, "finish", lambda run: plans.append("finished"))
+    monkeypatch.setattr(sys, "argv", ["train.py", "--resume", "kick"])
+    make_run().save()
+    return plans
+
+
+def test_training_goes_on_by_itself_after_an_error(isaac_lab, capsys):
+    isaac_lab += [([0, 500], 1), ([1000], 1), ([1500, 29_999], 0)]
+    train.main()
+    assert isaac_lab == ["finished"]
+    assert capsys.readouterr().out.count("starts again from the last checkpoint") == 2
+
+
+def test_an_error_after_the_last_iteration_does_no_harm(isaac_lab):
+    isaac_lab += [([0, 29_999], 1)]
+    train.main()
+    assert isaac_lab == ["finished"]
+
+
+def test_an_error_that_keeps_coming_ends_the_training(isaac_lab):
+    isaac_lab += [([0, 500], 1), ([], 1)]
+    with pytest.raises(SystemExit, match="stopped with an error"):
+        train.main()
+    assert isaac_lab == []
+
+
 def test_settings_can_follow_the_numbers_of_robots(monkeypatch):
     tried = []
     monkeypatch.setattr(bench, "measure", lambda *what: tried.append(what) or (1000, 1.0))
@@ -206,22 +260,33 @@ def test_settings_can_follow_the_numbers_of_robots(monkeypatch):
     ]
 
 
-def test_the_hours_add_up_over_stops(monkeypatch, tmp_path):
-    run = make_run(hours=1.0)
-    train.ISAACLAB.mkdir()
-    monkeypatch.setattr(train.Run, "train_command", lambda run, stamp: ["true"])  # does nothing, successfully
-    monkeypatch.setattr(train.time, "sleep", lambda seconds: None)
-    clock = iter([0, 1800])
-    monkeypatch.setattr(train.time, "time", lambda: next(clock))
-    train.train(run, "now")
-    assert train.Run.load("kick").hours == 1.5
+def make_log(run, stamp, iterations, seconds):
+    """What Isaac Lab prints in a part of the training in which every iteration takes this long."""
+    run.results.mkdir(parents=True, exist_ok=True)
+    with open(run.results / f"train_{stamp}.log", "w") as file:
+        for done, iteration in enumerate(iterations, start=1):
+            file.write(f"\x1b[1m  Learning iteration {iteration}/30000  \x1b[0m\n\nSteps per second: 98304\n")
+            file.write(f"Iteration time: {seconds:.2f}s\nTime elapsed: {timedelta(seconds=done * seconds)}\n")
+
+
+def test_the_hours_are_the_time_it_took_to_get_to_the_score():
+    run = make_run()
+    make_log(run, "monday", range(0, 4000), seconds=36)  # 100 of these take an hour
+    assert compare.hours(run, 3000) == pytest.approx(
+        30, abs=0.02
+    )  # more than a day, and not the lost iterations
+    make_log(run, "tuesday", range(3001, 9000), seconds=3.6)  # resumed after the last checkpoint, and faster
+    assert compare.hours(run, 3000) == pytest.approx(30, abs=0.02)
+    assert compare.hours(run, 5000) == pytest.approx(40 + 2, abs=0.02)
 
 
 def score(name, finished, roughly=0, motion="kick.csv", settings=(), **more):
     """Leave behind what train.py does after a whole run."""
-    train.Run(name, motion, "ppo", 4096, 30_000, "cuda:0", settings, hours=9.5, **more).save()
+    run = train.Run(name, motion, "ppo", 4096, 30_000, "cuda:0", settings, **more)
+    run.save()
+    make_log(run, "now", [run.first + 29_999], seconds=9.5 * 3600)
     result = {
-        "checkpoint": f"logs/{name}/model_29999.pt",
+        "checkpoint": f"logs/{name}/model_{run.first + 29_999}.pt",
         "tries": 1000,
         "seconds": 4.5,
         "finished": finished,
@@ -234,7 +299,8 @@ def score(name, finished, roughly=0, motion="kick.csv", settings=(), **more):
             "place_error_cm": 20.4,
             "angle_error_deg": 6.2,
         }
-    (train.RESULTS / name / "score.json").write_text(json.dumps(result | {"recorded_kick_height_m": 1.4}))
+    (run.results / "score.json").write_text(json.dumps(result | {"recorded_kick_height_m": 1.4}))
+    return run
 
 
 def test_runs_are_compared_with_the_best_on_top(capsys):
@@ -249,10 +315,21 @@ def test_runs_are_compared_with_the_best_on_top(capsys):
     assert kick.startswith("kick.csv: 4.5 s, and the highest foot at 1.40 m")
     best, plain, sloppy, hopeless = kick.splitlines()[2:]
     assert best.split()[:2] == ["98.5%", "0.0%"] and "best" in best and "from logs/rsl_rl/spinkick" in best
+    assert " 9.5  best: ppo, 4,096 robots, 30,000 iterations" in best
     assert plain.split()[:2] == ["91.0%", "0.0%"]
     assert sloppy.split()[:4] == ["0.0%", "80.0%", "1.38", "m"]  # its kick still counts
     assert hopeless.split()[:3] == ["0.0%", "0.0%", "-"] and "agent.seed=7" in hopeless
     assert "other" in punch and "50.0%" in punch
+
+
+def test_an_older_score_does_not_stop_the_comparison(capsys):
+    score("new", 910)
+    file = score("old", 800).results / "score.json"
+    file.write_text(
+        json.dumps({k: v for k, v in json.loads(file.read_text()).items() if k != "finished_roughly"})
+    )
+    assert [run.name for run, _ in compare.scored_runs()] == ["new"]
+    assert "uv run train.py --resume old" in capsys.readouterr().out
 
 
 def test_side_by_side_gifs_of_several_runs_say_which_is_which(tmp_path):
@@ -323,6 +400,13 @@ def test_a_foot_that_is_off_is_not_the_same_as_losing_it(tmp_path):
     fell_later = render.Take(make_replay(tmp_path / "model_2.npz", off_at=0.1, lost_at=0.3), MODEL)
     assert fell_later.status(0.2) == ("hand or foot off at 0.1 s", render.ORANGE)
     assert fell_later.status(0.3) == ("lost it at 0.3 s", render.RED)
+
+
+def test_older_replays_can_still_be_drawn(tmp_path):
+    path = make_replay(tmp_path / "model_1.npz")
+    with np.load(path) as data:
+        np.savez(tmp_path / "old.npz", **{name: data[name] for name in data if name != "off_at"})
+    assert render.Take(tmp_path / "old.npz", MODEL).status(0.4) == ("finished", render.GREEN)
 
 
 def test_the_gif_of_a_plain_motion_shows_the_time(tmp_path):

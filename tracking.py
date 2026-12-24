@@ -1,21 +1,47 @@
-"""Isaac Lab's motion tracking task, set up the same way for score.py and replay.py."""
+"""Isaac Lab's motion tracking task, set up the same way for score.py and replay.py, and protected for train.py."""
 
+import gymnasium as gym
 import isaaclab_tasks  # noqa: F401  (registers the tasks)
+from isaaclab.managers import RewardTermCfg, TerminationTermCfg
+from isaaclab.utils import configclass
+from isaaclab_newton.envs.mdp import solver_fault, zero_reward_on_solver_fault
 from isaaclab_rl.entrypoints.backends.runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner
 from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
+from isaaclab_tasks.core.motion_tracking.config.g1.env_cfg import G1MotionTrackingEnvCfg
 from isaaclab_tasks.utils import resolve_task_config
 
 from train import TASK, TRAINERS
 
-# Isaac Lab's rules for ending a try, from TerminationsCfg in motion_tracking_env_cfg.py
+# Isaac Lab's rules for ending a try, from TerminationsCfg in motion_tracking_env_cfg.py. The last one is from another
+# part of Isaac Lab, and make_config() adds it
 ENDINGS = {
     "motion_end": "finished",
     "anchor_pos": "body too high or too low",
-    "anchor_ori": "tipped over",
+    "anchor_ori": "tilted differently than the motion",
+    "solver_fault": "fell so badly that its simulation broke",
 }
-# The fourth rule: a hand or foot is too high or too low. In a fast kick that can happen to a robot that is only a
+# The task's other rule: a hand or foot is too high or too low. In a fast kick that can happen to a robot that is only a
 # moment late and doesn't fall. So here it doesn't end the try, but it is noted
 LIMBS = "ee_body_pos"
+
+
+@configclass
+class ProtectedEnvCfg(G1MotionTrackingEnvCfg):
+    """The task for training, in which a robot whose simulation breaks ends its try and gets no reward for that step.
+
+    Isaac Lab has these two rules, but doesn't use them for this task. Without them, one broken robot among thousands
+    ends the whole training with an error.
+    """
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.terminations.solver_fault = TerminationTermCfg(func=solver_fault)
+        self.rewards.solver_fault = RewardTermCfg(func=zero_reward_on_solver_fault, weight=1.0)
+
+
+def protect():
+    """Isaac Lab calls this before it trains, because train.py asks for it with --external_callback."""
+    gym.registry[TASK].kwargs["env_cfg_entry_point"] = ProtectedEnvCfg
 
 
 def add_policy_args(parser):
@@ -39,6 +65,9 @@ def make_config(args, robots, settings):
     env_cfg, agent_cfg = resolve_task_config(TASK, trainer.agent, overrides=[*trainer.settings, *settings])
     standard, _ = resolve_task_config(TASK, trainer.agent, overrides=trainer.settings)
     env_cfg.terminations, env_cfg.events = standard.terminations, standard.events
+    # a robot whose simulation breaks is nowhere (nan), and the other rules don't notice that. This one does. It is
+    # called a time_out only because SuperMimic refuses all other kinds of rules that it doesn't know
+    env_cfg.terminations.solver_fault = TerminationTermCfg(func=solver_fault, time_out=True)
     sensors, usual = env_cfg.observations.policy, standard.observations.policy
     sensors.enable_corruption = usual.enable_corruption  # the switch for all sensor noise
     for name, sensor in vars(usual).items():
@@ -53,7 +82,7 @@ def make_config(args, robots, settings):
         command.motion_file = args.motion
         command.csv.header = args.motion.endswith(".csv")  # match the joints by name
     env_cfg.scene.num_envs = robots
-    env_cfg.episode_length_s = 60.0  # let the motion end the try, not the clock
+    env_cfg.episode_length_s = 61.0  # let the motion end the try, not the clock. check.py allows 60 seconds
     if args.device:
         env_cfg.sim.device = agent_cfg.device = args.device
     configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)

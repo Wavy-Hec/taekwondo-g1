@@ -20,6 +20,10 @@ What it does:
 Ctrl+C stops the training early and goes straight to step 3, with the last checkpoint. The iterations after it are
 lost: up to 500, or 1,000 with SuperMimic.
 
+If Isaac Lab stops with an error, it is started again from the last checkpoint. It stays stopped when it didn't get to a
+new one since its last start. One kind of error is prevented: a robot can fall so badly that its simulation breaks, and
+Isaac Lab then ends the whole training. With PPO, that only ends the robot's try here, see protect() in tracking.py.
+
 Settings for Isaac Lab go at the end. Give such a run its own name, to compare it with the others:
 
     uv run train.py kick.csv --name kick-explore-more agent.algorithm.entropy_coef=0.01
@@ -40,6 +44,7 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 ISAACLAB = Path(os.environ.get("ISAACLAB", Path.home() / "isaaclab-g1"))
 RESULTS = HERE / "results"
+STAMP = "%Y-%m-%d_%H-%M-%S"  # the time of a start, which its folder and its log are named after
 TASK = "Isaac-Motion-Tracking-G1"
 JUMP = (  # the ready-made policy, for --start-from pretrained
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.3/Isaac/IsaacLab/"
@@ -109,14 +114,12 @@ class Run:
         start_from=None,
         first=0,
         folders=(),
-        hours=0.0,
     ):
         self.name, self.motion, self.trainer, self.settings = name, motion, trainer, list(settings)
         self.robots, self.iterations, self.device = robots, iterations, device
         self.start_from = start_from
         self.first = first  # Isaac Lab goes on counting from the policy it starts from
         self.folders = list(folders)  # one more each time it's resumed
-        self.hours = hours  # spent training so far, for compare.py
         self.results = RESULTS / name
         self.shown = {path.stem for path in self.results.glob("model_*.gif")}
 
@@ -139,7 +142,6 @@ class Run:
             "start_from",
             "first",
             "folders",
-            "hours",
         )
         (self.results / "run.json").write_text(
             json.dumps({k: getattr(self, k) for k in keep}, indent=2) + "\n"
@@ -168,6 +170,8 @@ class Run:
         """Isaac Lab's training command, from the start or from where the run stopped."""
         done, trainer = self.checkpoints(), TRAINERS[self.trainer]
         command = ["uv", "run", "isaaclab", "train", "--rl_library", "rsl_rl", "--task", TASK]
+        if self.trainer == "ppo":  # SuperMimic refuses rules it doesn't know
+            command = ["env", f"PYTHONPATH={HERE}", *command, "--external_callback", "tracking.protect"]
         command += ["--num_envs", str(self.robots), "--max_iterations", str(self.iterations_left())]
         command += ["--device", self.device, "--experiment_name", self.name, "--run_timestamp", stamp]
         if done:
@@ -256,13 +260,13 @@ def progress(log):
     return f"iteration {iteration}, {int(speed):,} steps per second, {left} left"
 
 
-def train(run, stamp):
-    """Start Isaac Lab and draw the milestones until it's done or Ctrl+C is pressed."""
+def train(run):
+    """Start Isaac Lab and draw the milestones until it ends or Ctrl+C is pressed. Returns whether to start it again."""
+    stamp, left = time.strftime(STAMP), run.iterations_left()
     command, log = run.train_command(stamp), run.results / f"train_{stamp}.log"
     run.folders.append(f"logs/rsl_rl/{run.name}/{stamp}")
     run.save()
     print(f"Training {run.name}. Isaac Lab's output is in {log}\n  {shlex.join(command)}")
-    started = time.time()
     with open(log, "w") as file:
         training = subprocess.Popen(command, cwd=ISAACLAB, stdout=file, stderr=subprocess.STDOUT)
     try:
@@ -273,14 +277,17 @@ def train(run, stamp):
     except KeyboardInterrupt:
         print("\nStopping the training. Press Ctrl+C again to skip the GIFs and the score too.")
         training.wait()
-        return
-    finally:
-        run.hours = round(run.hours + (time.time() - started) / 3600, 2)
-        run.save()
-    if training.returncode:
+        return False
+    if not training.returncode or run.iterations_left() == 0:
+        return False
+    if run.iterations_left() == left:
         raise SystemExit(
             f"Isaac Lab stopped with an error. The end of {log} says why. Then: --resume {run.name}"
         )
+    print(
+        f"\nIsaac Lab stopped with an error, see the end of {log}. It starts again from the last checkpoint"
+    )
+    return True
 
 
 def finish(run):
@@ -337,8 +344,8 @@ def main():
     else:
         parser.error("say which motion to train on, or --resume a run")
 
-    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
     if args.dry_run:
+        stamp = time.strftime(STAMP)
         example = ISAACLAB / "logs" / "rsl_rl" / run.name / stamp / "model_500.pt"
         for command in (
             run.train_command(stamp),
@@ -360,8 +367,9 @@ def main():
             raise SystemExit(
                 f"{run.results} already has results. Pick another --name, or --resume {run.name}"
             )
-    if run.iterations_left() > 0:
-        train(run, stamp)
+    again = run.iterations_left() > 0
+    while again:
+        again = train(run)
     finish(run)
 
 
