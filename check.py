@@ -9,9 +9,9 @@
     uv run check.py g1_spinkick.npz     # Isaac Lab's own clips work too
 
 This plays the motion back without physics, so passing doesn't mean the robot can do it. It means the
-recording isn't broken. The limits below are set so that all six of Isaac Lab's own G1 clips pass.
+recording isn't broken. Every number comes with its limit. All six of Isaac Lab's own G1 clips pass.
 
-If the hands or feet are too fast, convert.py --speed helps, but not in a jump: gravity doesn't get slower with it.
+The times are seconds of this file, not of the video it was made from. render.py draws a GIF with the same clock.
 """
 
 import argparse
@@ -50,17 +50,15 @@ def check_length(motion):
     text = f"{motion.seconds:.1f} s"
     if motion.seconds > PRACTICE_S:
         text += f", which training practices in parts of up to {PRACTICE_S:.0f} s"
-    return motion.seconds <= LONGEST_S, text
+    return motion.seconds <= LONGEST_S, f"{text} (limit {LONGEST_S:.0f} s)"
 
 
 def check_floor(motion, qpos, model):
     heights = sole_heights(qpos, model)
     lowest = heights.min()
     frame = heights.min(axis=1).argmin()
-    return (
-        lowest >= DEEPEST_FOOT_M,
-        f"lowest point of a foot is {100 * lowest:+.1f} cm, at {frame / motion.fps:.1f} s",
-    )
+    text = f"lowest point of a foot is {100 * lowest:+.1f} cm, at {frame / motion.fps:.1f} s"
+    return lowest >= DEEPEST_FOOT_M, f"{text} (limit {100 * DEEPEST_FOOT_M:.0f} cm)"
 
 
 def check_range(motion, model):
@@ -73,10 +71,8 @@ def check_range(motion, model):
     if worst <= 0:
         return True, "every joint stays inside its range"
     name = motion.joint_names[column].removesuffix("_joint")
-    return (
-        worst <= MOST_PAST_RANGE_DEG,
-        f"{name} goes {worst:.0f}° past its range, at {frame / motion.fps:.1f} s",
-    )
+    text = f"{name} goes {worst:.0f}° past its range, at {frame / motion.fps:.1f} s"
+    return worst <= MOST_PAST_RANGE_DEG, f"{text} (limit {MOST_PAST_RANGE_DEG}°)"
 
 
 def check_speed(motion):
@@ -85,15 +81,13 @@ def check_speed(motion):
     frame, column = np.unravel_index(share.argmax(), share.shape)
     name = motion.joint_names[column].removesuffix("_joint")
     text = f"{name} reaches {100 * share.max():.0f}% of its motor's top speed, at {frame / motion.fps:.1f} s"
-    return share.max() <= 1, text
+    return share.max() <= 1, f"{text} (limit 100%)"
 
 
 def check_body(motion):
     speeds = np.linalg.norm(np.diff(motion.root_pos, axis=0), axis=1) * motion.fps
-    return (
-        speeds.max() <= FASTEST_BODY_M_S,
-        f"moves at up to {speeds.max():.1f} m/s, at {speeds.argmax() / motion.fps:.1f} s",
-    )
+    text = f"moves at up to {speeds.max():.1f} m/s, at {speeds.argmax() / motion.fps:.1f} s"
+    return speeds.max() <= FASTEST_BODY_M_S, f"{text} (limit {FASTEST_BODY_M_S:.0f} m/s)"
 
 
 def check_contact(motion, qpos, model):
@@ -109,7 +103,7 @@ def check_contact(motion, qpos, model):
     if not deepest:
         return True, "no part of the robot goes through another"
     text = f"{pair.replace('_link', '')} overlap by {100 * deepest:.1f} cm, at {where / motion.fps:.1f} s"
-    return deepest <= DEEPEST_CONTACT_M, text
+    return deepest <= DEEPEST_CONTACT_M, f"{text} (limit {100 * DEEPEST_CONTACT_M:.0f} cm)"
 
 
 def body_heights(bodies, qpos, model):
@@ -128,7 +122,7 @@ def check_late(motion, qpos, model):
     frame, body = np.unravel_index(off.argmax(), off.shape)
     name = (FEET + HANDS)[body].replace("_ankle_roll_link", " foot").replace("_wrist_yaw_link", " hand")
     text = f"{LATE_S} s late, the {name} is {100 * off.max():.0f} cm off, at {frame / motion.fps:.1f} s"
-    return off.max() <= WORST_OFF_M, f"{text} (training ends a try at {100 * WORST_OFF_M:.0f})"
+    return off.max() <= WORST_OFF_M, f"{text} (training ends a try at {100 * WORST_OFF_M:.0f} cm)"
 
 
 def highest_foot(motion, qpos, model):

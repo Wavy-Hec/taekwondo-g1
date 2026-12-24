@@ -14,11 +14,12 @@ stand on the floor. All times are those of the file it reads, so of the video, a
 A video shows how a body moves, but not well how high it is. The feet drift off the floor or into it, and jumps
 float or drop too fast. --jumps fixes both. Give it every moment in the air, from the last second with a foot on the
 floor to the first with a foot back. For a clip without a jump, write --jumps with nothing after it. In all other
-moments the lower foot then stands on the floor. In a jump the body rises and falls as gravity makes it. A jump keeps
-its time in the air, unless the body would have to rise more than 36 cm. That is how high the jump that comes already
-trained goes. Then it gets shorter.
+moments the lower foot then stands on the floor. In a jump the body rises and falls as gravity makes it. With a slower
+--speed a jump takes longer, so it gets higher too. If the body would have to rise more than 36 cm, the jump gets
+shorter. That is how high the jump that comes already trained goes.
 
-If both feet are in the air at another moment too, it says so, in case that is a jump you forgot.
+If both feet are in the air at another moment too, it says so, in case that is a jump you forgot. Read its times off the
+video. The ones it prints come from the recording, which is often wrong about that.
 
 Every column carries its joint's name. Without names, Isaac Lab goes by order, and joints in the wrong
 order load without an error.
@@ -183,7 +184,8 @@ def main():
         up, down = (args.start + frame / FPS * args.speed for frame in (flight.first, flight.last))
         print(
             f"Both feet are in the air at {up:.2f}-{down:.2f} s, and the body rises {100 * flight.rise:.0f} cm. "
-            f"Gravity would make it {100 * flight.gravity:.0f}. If that is a jump, add it to --jumps"
+            f"Gravity would make it {100 * flight.gravity:.0f}. "
+            "If that is a jump, read its times off the video and add them to --jumps"
         )
     if args.jumps is not None:
         motion = with_real_jumps(motion, model, jumps)

@@ -45,21 +45,25 @@ def model_joints(model):
     return [name for name in names if model.joint(name).type != mujoco.mjtJoint.mjJNT_FREE]
 
 
+def first_twice(frames):
+    """GMR leaves out a video's first picture. With the second one twice, the motion's time is the video's again."""
+    return np.concatenate([frames[:1], frames])
+
+
 def load_motion(path, model):
     """Read a motion from GMR (.pkl), from convert.py (.csv), or from Isaac Lab or KungfuAthleteBot (.npz)."""
     path = Path(path)
     if path.suffix == ".pkl":
-        # GMR moves this same model, so its joints come in the model's order. It leaves out the first picture of the
-        # video. With the second one twice, the motion's time is the video's again
         with open(path, "rb") as file:
             data = pickle.load(file)
-        parts = (np.concatenate([data[key][:1], data[key]]) for key in ("root_pos", "root_rot", "dof_pos"))
+        # GMR moves this same model, so its joints come in the model's order
+        parts = (first_twice(data[key]) for key in ("root_pos", "root_rot", "dof_pos"))
         motion = Motion(float(data["fps"]), *parts, model_joints(model))
     elif path.suffix == ".npz":
         data = np.load(path)
         fps = float(np.ravel(data["fps"])[0])
         if "qpos" in data:  # KungfuAthleteBot's clips, made with GMR: see poses() for the order
-            qpos = data["qpos"]
+            qpos = first_twice(data["qpos"])
             motion = Motion(fps, qpos[:, :3], qpos[:, [4, 5, 6, 3]], qpos[:, 7:], model_joints(model))
         else:
             root = list(data["body_names"]).index("pelvis")

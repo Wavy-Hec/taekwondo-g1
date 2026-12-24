@@ -43,7 +43,7 @@ def standing(frames=60):
 
 
 def failed(motion):
-    return {name for name, (passed, _) in run_checks(motion, MODEL).items() if not passed}
+    return {name: text for name, (passed, text) in run_checks(motion, MODEL).items() if not passed}
 
 
 def test_joints_are_matched_by_name(tmp_path):
@@ -99,27 +99,23 @@ def test_turning_goes_the_short_way():
 
 
 def save_like_gmr(motion, path):
-    """GMR starts with the second picture of the video."""
-    parts = {"root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
-    path.write_bytes(pickle.dumps({"fps": 30} | {name: part[1:] for name, part in parts.items()}))
+    """GMR starts with the second picture of the video. KungfuAthleteBot saves GMR's motions in MuJoCo's order."""
+    if path.suffix == ".npz":
+        np.savez(path, fps=30, qpos=poses(motion, MODEL)[1:])
+    else:
+        parts = {"root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
+        path.write_bytes(pickle.dumps({"fps": 30} | {name: part[1:] for name, part in parts.items()}))
 
 
-def test_gmr_files_keep_the_time_of_the_video(tmp_path):
+@pytest.mark.parametrize("file", ["kick.pkl", "278.npz"])
+def test_motions_from_gmr_keep_the_time_of_the_video(tmp_path, file):
     motion = standing()
     motion.root_pos[:, 0] = np.arange(60) / 30  # each frame says which second of the video it is
-    save_like_gmr(motion, tmp_path / "gmr.pkl")
-    loaded = load_motion(tmp_path / "gmr.pkl", MODEL)
-    np.testing.assert_allclose(poses(loaded, MODEL)[1:], poses(motion, MODEL)[1:])
-    assert len(loaded) == len(motion)
-
-
-def test_clips_in_mujoco_order_load(tmp_path):
-    motion = standing()
     motion.root_quat = np.tile([0.1, 0.2, 0.3, 0.927], (60, 1))
-    np.savez(tmp_path / "278.npz", fps=50, qpos=poses(motion, MODEL))  # how KungfuAthleteBot saves them
-    loaded = load_motion(tmp_path / "278.npz", MODEL)
-    assert loaded.fps == 50
-    np.testing.assert_allclose(poses(loaded, MODEL), poses(motion, MODEL))
+    save_like_gmr(motion, tmp_path / file)
+    loaded = load_motion(tmp_path / file, MODEL)
+    np.testing.assert_allclose(poses(loaded, MODEL)[1:], poses(motion, MODEL)[1:], atol=1e-9)
+    assert (loaded.fps, len(loaded)) == (30, len(motion))
 
 
 def test_feet_end_up_on_the_floor():
@@ -272,44 +268,49 @@ def test_a_jumping_kick_goes_the_whole_way(run_convert, capsys, start, speed):
 def test_a_forgotten_jump_is_told_in_the_time_of_the_video(run_convert, capsys):
     motion, _ = two_jumps()
     run_convert(motion, "--start", "0.4", "--speed", "0.5", "--jumps", "1-1.4")
-    (told,) = re.findall(r"in the air at ([\d.]+)-([\d.]+) s", capsys.readouterr().out)
+    out = capsys.readouterr().out
+    (told,) = re.findall(r"in the air at ([\d.]+)-([\d.]+) s", out)
     assert [float(second) for second in told] == pytest.approx([2, 2.33], abs=0.05)
+    assert (
+        "read its times off the video" in out
+    )  # because these come from the recording, which is often wrong
 
 
 def test_standing_still_passes():
-    assert failed(on_the_floor(standing(), MODEL)) == set()
+    assert failed(on_the_floor(standing(), MODEL)) == {}
 
 
 def test_broken_recordings_are_caught():
+    """And the text says how much would still be fine."""
     motion = on_the_floor(standing(), MODEL)
     knee = motion.joint_names.index("left_knee_joint")
 
     sunk = on_the_floor(standing(), MODEL)
     sunk.root_pos[30, 2] -= 0.1
-    assert "floor" in failed(sunk)
+    assert "(limit -5 cm)" in failed(sunk)["floor"]
 
     bent = on_the_floor(standing(), MODEL)
     bent.joints[:, knee] = MODEL.joint("left_knee_joint").range[1] + 0.7
-    assert "joint range" in failed(bent)
+    assert "(limit 30°)" in failed(bent)["joint range"]
 
     glitch = on_the_floor(standing(), MODEL)
     glitch.joints[30:, knee] += 1.0  # one frame, 30 rad/s
-    assert "joint speed" in failed(glitch)
+    assert "(limit 100%)" in failed(glitch)["joint speed"]
 
     jump = on_the_floor(standing(), MODEL)
     jump.root_pos[30:, 0] += 0.5
-    assert "body speed" in failed(jump)
+    assert "(limit 4 m/s)" in failed(jump)["body speed"]
 
     crossed = on_the_floor(standing(), MODEL)
     crossed.joints[:, motion.joint_names.index("left_shoulder_roll_joint")] = -1.0  # an arm through the body
-    assert "self-contact" in failed(crossed)
+    assert "(limit 3 cm)" in failed(crossed)["self-contact"]
 
     quick = on_the_floor(standing(), MODEL)
     quick.root_pos[30:, 2] += 0.25  # in one frame, so a robot that is 0.04 s late is still down
-    assert "hands and feet" in failed(quick)
+    assert "(training ends a try at 25 cm)" in failed(quick)["hands and feet"]
 
-    assert "length" in failed(on_the_floor(standing(frames=2000), MODEL))
-    assert failed(motion) == set()
+    assert "(limit 60 s)" in failed(on_the_floor(standing(frames=2000), MODEL))["length"]
+    assert failed(motion) == {}
 
 
 if __name__ == "__main__":
