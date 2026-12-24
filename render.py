@@ -59,9 +59,9 @@ class Take:
             self.lost_at = float(data["lost_at"])
 
     def status(self, seconds):
-        """The line under the title: nothing for a plain motion or while a try is still going well."""
+        """The line under the title: a clock for a plain motion, and for a try how it went once that is clear."""
         if self.lost_at is None:
-            return None
+            return f"{seconds:.2f} s", BLACK
         if 0 <= self.lost_at <= seconds:
             return f"lost it at {self.lost_at:.1f} s", RED
         return ("finished", GREEN) if seconds >= self.seconds else None

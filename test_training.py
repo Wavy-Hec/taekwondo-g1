@@ -222,8 +222,11 @@ def test_speed_ignores_the_slow_start():
 POSE = np.concatenate([MODEL.key("stand").qpos[:3], [0.8, 0.2, -0.4, 0.4], MODEL.key("stand").qpos[7:]])
 
 
-def make_replay(path, seconds=0.4, lost_at=-1.0):
-    """What replay.py saves, for a robot that keeps one pose. Its joints are in another order than the model's."""
+def make_replay(path, seconds=0.4, lost_at=-1.0, plain=False):
+    """What replay.py saves, for a robot that keeps one pose. Its joints are in another order than the model's.
+
+    plain leaves out the motion it follows and how it went, like Isaac Lab's own clips.
+    """
     pose, frames = POSE, round(seconds * 50) + 1
     body = {"body_pos_w": pose[None, :3], "body_quat_w": pose[None, 3:7], "joint_pos": pose[7:]}
     body = {name: np.tile(value, (frames, *[1] * value.ndim)) for name, value in body.items()}
@@ -231,7 +234,8 @@ def make_replay(path, seconds=0.4, lost_at=-1.0):
     body["joint_pos"] = body["joint_pos"][:, order]
     names = {"joint_names": [model_joints(MODEL)[i] for i in order], "body_names": ["pelvis"], "fps": 50.0}
     result = {"iteration": 5000, "lost_at": lost_at, "lost_because": ""}
-    np.savez(path, **body, **{f"motion_{name}": value for name, value in body.items()}, **names, **result)
+    result |= {f"motion_{name}": value for name, value in body.items()}
+    np.savez(path, **body, **names, **({} if plain else result))
     return path
 
 
@@ -249,6 +253,12 @@ def test_the_gif_says_how_the_try_went(tmp_path):
     made_it = render.Take(make_replay(tmp_path / "model_2.npz"), MODEL)
     assert made_it.status(0.3) is None
     assert made_it.status(0.4) == ("finished", render.GREEN)
+
+
+def test_the_gif_of_a_plain_motion_shows_the_time(tmp_path):
+    clip = render.Take(make_replay(tmp_path / "clip.npz", plain=True), MODEL)
+    assert (clip.title, clip.recording) == ("clip", None)
+    assert clip.status(0.2) == ("0.20 s", render.BLACK)
 
 
 def test_the_gif_reaches_the_end_of_the_motion(tmp_path):
