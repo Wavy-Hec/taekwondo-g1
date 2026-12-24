@@ -49,11 +49,12 @@ def load_motion(path, model):
     """Read a motion from GMR (.pkl), from convert.py (.csv), or from Isaac Lab or KungfuAthleteBot (.npz)."""
     path = Path(path)
     if path.suffix == ".pkl":
-        # GMR moves this same model, so its joints come in the model's order
+        # GMR moves this same model, so its joints come in the model's order. It leaves out the first picture of the
+        # video. With the second one twice, the motion's time is the video's again
         with open(path, "rb") as file:
             data = pickle.load(file)
-        names = model_joints(model)
-        motion = Motion(float(data["fps"]), data["root_pos"], data["root_rot"], data["dof_pos"], names)
+        parts = (np.concatenate([data[key][:1], data[key]]) for key in ("root_pos", "root_rot", "dof_pos"))
+        motion = Motion(float(data["fps"]), *parts, model_joints(model))
     elif path.suffix == ".npz":
         data = np.load(path)
         fps = float(np.ravel(data["fps"])[0])

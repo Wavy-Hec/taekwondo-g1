@@ -5,25 +5,27 @@
 """Turn a motion saved by GMR into a file Isaac Lab can train on.
 
     uv run convert.py kick.pkl kick.csv
-    uv run convert.py kick.pkl kick.csv --start 1.5 --end 6
-    uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 1.73-2.37
-    uv run convert.py kick.pkl kick.csv --speed 0.7
+    uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 3.23-3.87
+    uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 3.23-3.87 --speed 0.7
 
 It keeps the seconds you ask for, starts the clip at the origin, and lowers or raises it so that the feet
-stand on the floor.
+stand on the floor. All times are those of the file it reads, so of the video, also with --start and --speed.
 
 A video shows how a body moves, but not well how high it is. The feet drift off the floor or into it, and jumps
-float or drop too fast. --jumps fixes both. Convert the clip without it first. Then check.py lists the moments with
-both feet in the air. Convert it again, and give those that are jumps to --jumps. In every other moment the lower
-foot then stands on the floor. In a jump the body rises and falls as gravity makes it. A jump keeps its time in the
-air, unless the body would have to rise more than 36 cm. That is how high the jump that comes already trained goes.
-Then it gets shorter. For a clip without any jump, write --jumps with nothing after it.
+float or drop too fast. --jumps fixes both. Give it every moment in the air, from the last second with a foot on the
+floor to the first with a foot back. For a clip without a jump, write --jumps with nothing after it. In all other
+moments the lower foot then stands on the floor. In a jump the body rises and falls as gravity makes it. A jump keeps
+its time in the air, unless the body would have to rise more than 36 cm. That is how high the jump that comes already
+trained goes. Then it gets shorter.
+
+If both feet are in the air at another moment too, it says so, in case that is a jump you forgot.
 
 Every column carries its joint's name. Without names, Isaac Lab goes by order, and joints in the wrong
 order load without an error.
 """
 
 import argparse
+from typing import NamedTuple
 
 import numpy as np
 
@@ -32,6 +34,10 @@ from g1 import ROOT_COLUMNS, Motion, center_heights, load_model, load_motion, po
 FPS = 30  # Isaac Lab takes every .csv for 30 frames per second
 GRAVITY = 9.81
 HIGHEST_JUMP_M = 0.36  # how far the body may rise. The jump that comes already trained gets this far
+LONGEST_JUMP_S = (8 * HIGHEST_JUMP_M / GRAVITY) ** 0.5  # 0.54 s in the air make it rise that far
+# What counts as another moment in the air: both feet are more than 3 cm up, and at some point 10 cm or more. The 0.2 s
+# around a jump don't count, because a recording often starts to rise too early and is still too high after the landing
+OFF_THE_FLOOR_M, CLEARLY_UP_M, AROUND_A_JUMP_S = 0.03, 0.1, 0.2
 
 
 def cut(motion, start, end):
@@ -71,28 +77,63 @@ def played_at(motion, speed):
     return retime(motion, np.arange(len(motion)) / (motion.fps * speed))
 
 
+def in_frames(jumps, start, speed, length):
+    """The jumps as frames of a clip with this start, speed and length, instead of seconds of the video."""
+    pairs, landed = [], 0
+    for up, down in sorted(jumps):
+        first, last = (round((second - start) / speed * FPS) for second in (up, down))
+        if not landed <= first < last < length:
+            raise SystemExit(f"The jump {up:g}-{down:g} is not in the clip, or overlaps another one")
+        if (last - first) / FPS > LONGEST_JUMP_S:
+            print(
+                f"The jump {up:g}-{down:g} takes {LONGEST_JUMP_S:.2f} s instead of {(last - first) / FPS:.2f}, "
+                f"or the body would have to rise more than {100 * HIGHEST_JUMP_M:.0f} cm"
+            )
+        pairs.append((first, last))
+        landed = last
+    return pairs
+
+
+class Flight(NamedTuple):
+    """A moment with both feet in the air."""
+
+    first: int  # the last frame with a foot on the floor
+    last: int  # the next one
+    rise: float  # how far the body rises in between, in meters
+    gravity: float  # how far gravity makes it rise in that time
+
+
+def other_jumps(motion, model, jumps):
+    """The moments apart from these jumps in which both feet are in the air."""
+    qpos = poses(motion, model)
+    lower_foot, center = sole_heights(qpos, model).min(axis=1), center_heights(qpos, model)
+    around = round(AROUND_A_JUMP_S * motion.fps)
+    for first, last in jumps:
+        lower_foot[max(first - around, 0) : last + around + 1] = 0
+    changes = np.flatnonzero(np.diff(lower_foot > OFF_THE_FLOOR_M, prepend=False, append=False))
+    flights = []
+    for up, down in zip(changes[::2], changes[1::2], strict=True):
+        if lower_foot[up:down].max() >= CLEARLY_UP_M:
+            first, last = max(up - 1, 0), min(down, len(motion) - 1)
+            path = center[first : last + 1]
+            rise = (path - np.linspace(path[0], path[-1], len(path))).max()
+            flights.append(Flight(first, last, rise, GRAVITY * ((last - first) / motion.fps) ** 2 / 8))
+    return flights
+
+
 def with_real_jumps(motion, model, jumps):
     """Put the lower foot on the floor in every frame but the jumps, and let gravity shape those.
 
-    Each jump is a pair of seconds: the last one with a foot on the floor, and the next one.
+    Each jump is a pair of frames: the last one with a foot on the floor, and the next one.
     """
     qpos = poses(motion, model)
     lower_foot, center = sole_heights(qpos, model).min(axis=1), center_heights(qpos, model)
     too_high = lower_foot.copy()  # by how much to lower the robot in each frame
     when = np.arange(len(motion)) / motion.fps
-    longest = np.sqrt(8 * HIGHEST_JUMP_M / GRAVITY)  # seconds in the air
-    for up, down in sorted(jumps):
-        first, last = round(up * motion.fps), round(down * motion.fps)
-        if not 0 <= first < last < len(motion):
-            raise SystemExit(
-                f"The jump {up:g}-{down:g} is not in the clip, which is {motion.seconds:.2f} s long"
-            )
-        if (shorter := down - up - longest) > 0:
+    for first, last in jumps:
+        if (shorter := (last - first) / motion.fps - LONGEST_JUMP_S) > 0:
             when[first:last] = np.linspace(when[first], when[last] - shorter, last - first, endpoint=False)
             when[last:] -= shorter
-            print(
-                f"The jump at {up:g} s takes {longest:.2f} s instead of {down - up:.2f}, or it would be too high"
-            )
         seconds = when[first : last + 1] - when[first]
         takeoff, landing = (center[frame] - lower_foot[frame] for frame in (first, last))
         path = takeoff + (landing - takeoff) * seconds / seconds[-1]
@@ -125,8 +166,9 @@ def main():
         "--jumps",
         type=jump,
         nargs="*",
+        action="extend",
         metavar="FROM-TO",
-        help="when both feet are in the air, as check.py lists it",
+        help="every moment with both feet in the air. Puts a foot on the floor in all others",
     )
     parser.add_argument("--speed", type=float, default=1, help="0.7 plays it at 70%% of its speed")
     args = parser.parse_args()
@@ -136,8 +178,15 @@ def main():
     model = load_model()
     motion = cut(load_motion(args.motion, model), args.start, args.end)
     motion = on_the_floor(played_at(motion, args.speed), model)
+    jumps = in_frames(args.jumps or [], args.start, args.speed, len(motion))
+    for flight in other_jumps(motion, model, jumps):
+        up, down = (args.start + frame / FPS * args.speed for frame in (flight.first, flight.last))
+        print(
+            f"Both feet are in the air at {up:.2f}-{down:.2f} s, and the body rises {100 * flight.rise:.0f} cm. "
+            f"Gravity would make it {100 * flight.gravity:.0f}. If that is a jump, add it to --jumps"
+        )
     if args.jumps is not None:
-        motion = with_real_jumps(motion, model, args.jumps)
+        motion = with_real_jumps(motion, model, jumps)
     save(motion, args.csv)
     print(
         f"{args.csv}: {motion.seconds:.1f} s, {len(motion)} frames. Look at it next: uv run check.py {args.csv}"
