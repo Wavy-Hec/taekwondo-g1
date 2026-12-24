@@ -217,7 +217,7 @@ def test_the_hours_add_up_over_stops(monkeypatch, tmp_path):
     assert train.Run.load("kick").hours == 1.5
 
 
-def score(name, finished, motion="kick.csv", settings=(), **more):
+def score(name, finished, roughly=0, motion="kick.csv", settings=(), **more):
     """Leave behind what train.py does after a whole run."""
     train.Run(name, motion, "ppo", 4096, 30_000, "cuda:0", settings, hours=9.5, **more).save()
     result = {
@@ -225,8 +225,9 @@ def score(name, finished, motion="kick.csv", settings=(), **more):
         "tries": 1000,
         "seconds": 4.5,
         "finished": finished,
+        "finished_roughly": roughly,
     }
-    if finished:
+    if finished or roughly:
         result |= {
             "kick_height_m": 1.38,
             "body_error_cm": 4.1,
@@ -239,15 +240,18 @@ def score(name, finished, motion="kick.csv", settings=(), **more):
 def test_runs_are_compared_with_the_best_on_top(capsys):
     score("plain", 910)
     score("hopeless", 0, settings=["agent.seed=7"])
+    score("sloppy", 0, roughly=800)
     score("best", 985, start_from="logs/rsl_rl/spinkick/now/model_29999.pt", first=30_000)
     score("other", 500, motion="punch.csv")
     make_run().save()  # still training, so it has no score yet
     compare.show(compare.scored_runs())
     kick, punch = capsys.readouterr().out.strip().split("\n\n")
     assert kick.startswith("kick.csv: 4.5 s, and the highest foot at 1.40 m")
-    assert [line.split()[0] for line in kick.splitlines()[2:]] == ["98.5%", "91.0%", "0.0%"]
-    assert "best" in kick.splitlines()[2] and "from logs/rsl_rl/spinkick" in kick.splitlines()[2]
-    assert "agent.seed=7" in kick.splitlines()[4]
+    best, plain, sloppy, hopeless = kick.splitlines()[2:]
+    assert best.split()[:2] == ["98.5%", "0.0%"] and "best" in best and "from logs/rsl_rl/spinkick" in best
+    assert plain.split()[:2] == ["91.0%", "0.0%"]
+    assert sloppy.split()[:4] == ["0.0%", "80.0%", "1.38", "m"]  # its kick still counts
+    assert hopeless.split()[:3] == ["0.0%", "0.0%", "-"] and "agent.seed=7" in hopeless
     assert "other" in punch and "50.0%" in punch
 
 
@@ -279,7 +283,7 @@ def test_speed_ignores_the_slow_start():
 POSE = np.concatenate([MODEL.key("stand").qpos[:3], [0.8, 0.2, -0.4, 0.4], MODEL.key("stand").qpos[7:]])
 
 
-def make_replay(path, seconds=0.4, lost_at=-1.0, plain=False):
+def make_replay(path, seconds=0.4, lost_at=-1.0, off_at=-1.0, plain=False):
     """What replay.py saves, for a robot that keeps one pose. Its joints are in another order than the model's.
 
     plain leaves out the motion it follows and how it went, like Isaac Lab's own clips.
@@ -290,7 +294,7 @@ def make_replay(path, seconds=0.4, lost_at=-1.0, plain=False):
     order = np.random.default_rng(0).permutation(29)
     body["joint_pos"] = body["joint_pos"][:, order]
     names = {"joint_names": [model_joints(MODEL)[i] for i in order], "body_names": ["pelvis"], "fps": 50.0}
-    result = {"iteration": 5000, "lost_at": lost_at, "lost_because": ""}
+    result = {"iteration": 5000, "lost_at": lost_at, "lost_because": "", "off_at": off_at}
     result |= {f"motion_{name}": value for name, value in body.items()}
     np.savez(path, **body, **names, **({} if plain else result))
     return path
@@ -310,6 +314,15 @@ def test_the_gif_says_how_the_try_went(tmp_path):
     made_it = render.Take(make_replay(tmp_path / "model_2.npz"), MODEL)
     assert made_it.status(0.3) is None
     assert made_it.status(0.4) == ("finished", render.GREEN)
+
+
+def test_a_foot_that_is_off_is_not_the_same_as_losing_it(tmp_path):
+    roughly = render.Take(make_replay(tmp_path / "model_1.npz", off_at=0.1), MODEL)
+    assert roughly.status(0.0) is None
+    assert roughly.status(0.1) == roughly.status(0.4) == ("hand or foot off at 0.1 s", render.ORANGE)
+    fell_later = render.Take(make_replay(tmp_path / "model_2.npz", off_at=0.1, lost_at=0.3), MODEL)
+    assert fell_later.status(0.2) == ("hand or foot off at 0.1 s", render.ORANGE)
+    assert fell_later.status(0.3) == ("lost it at 0.3 s", render.RED)
 
 
 def test_the_gif_of_a_plain_motion_shows_the_time(tmp_path):

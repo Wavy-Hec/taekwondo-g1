@@ -5,9 +5,10 @@
 
     uv run compare.py
 
-A run shows up once train.py has scored it. The best one is the one that finishes the most tries. The other numbers
-are averages over the tries that finished: how high the foot gets, how far off the pose is, how far the robot is from
-its place, and how far it is turned or tilted away. The hours are the time it trained.
+A run shows up once train.py has scored it. The best one is the one that finishes the most tries. Roughly are those
+that got to the end too, but with a hand or foot too high or too low on the way. The other numbers are averages over
+all tries that got to the end: how high the foot gets, how far off the pose is, how far the robot is from its place,
+and how far it is turned or tilted away. The hours are the time it trained.
 
 The GIFs are in results, named after the motion, with the best run first.
 """
@@ -28,7 +29,7 @@ def scored_runs():
         score = file.with_name("score.json")
         if score.exists():
             runs.append((train.Run.load(file.parent.name), json.loads(score.read_text())))
-    return sorted(runs, key=lambda pair: (pair[0].motion, -share(pair[1])))
+    return sorted(runs, key=lambda pair: (pair[0].motion, -share(pair[1]), -pair[1]["finished_roughly"]))
 
 
 def share(score):
@@ -41,13 +42,16 @@ def by_motion(runs):
 
 def row(run, score):
     foot = pose = place = angle = "-"
-    if score["finished"]:
+    if "kick_height_m" in score:  # if any try got to the end
         foot, pose = f"{score['kick_height_m']:.2f} m", f"{score['body_error_cm']:.1f} cm"
         place, angle = f"{score['place_error_cm']:.0f} cm", f"{score['angle_error_deg']:.0f}°"
     iterations = train.number(score["checkpoint"]) + 1 - run.first
     how = [run.trainer, f"{run.robots:,} robots", f"{iterations:,} iterations"]
     how += [f"from {run.start_from}"] if run.start_from else []
-    numbers = f"{share(score):>8.1%} {foot:>7} {pose:>8} {place:>7} {angle:>6} {run.hours:>6.1f}"
+    roughly = score["finished_roughly"] / score["tries"]
+    numbers = (
+        f"{share(score):>8.1%} {roughly:>8.1%} {foot:>7} {pose:>8} {place:>7} {angle:>6} {run.hours:>6.1f}"
+    )
     return f"{numbers}  {run.name}: {', '.join(how + run.settings)}"
 
 
@@ -55,7 +59,9 @@ def show(runs):
     for motion, group in by_motion(runs):
         seconds, foot = group[0][1]["seconds"], group[0][1]["recorded_kick_height_m"]
         print(f"\n{motion}: {seconds:.1f} s, and the highest foot at {foot:.2f} m")
-        print(f"{'finished':>8} {'foot':>7} {'pose':>8} {'place':>7} {'angle':>6} {'hours':>6}  run")
+        print(
+            f"{'finished':>8} {'roughly':>8} {'foot':>7} {'pose':>8} {'place':>7} {'angle':>6} {'hours':>6}  run"
+        )
         for run, score in group:
             print(row(run, score))
 

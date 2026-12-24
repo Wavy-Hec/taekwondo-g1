@@ -32,7 +32,7 @@ LAST_FRAME_MS = 1500  # how long the end stays on screen before it starts over
 COLORS = 64  # fewer colors, smaller file
 ACROSS, GAP = 4, 4  # with --together: pictures per row, and the pixels between them
 
-BLACK, RED, GREEN = (40, 40, 40), (200, 30, 30), (20, 130, 60)
+BLACK, RED, ORANGE, GREEN = (40, 40, 40), (200, 30, 30), (200, 110, 0), (20, 130, 60)
 WALL, FLOOR, GHOST = (0.98, 0.98, 0.98), (0.93, 0.93, 0.93, 1), (0.1, 0.45, 1.0, 0.25)
 
 
@@ -56,7 +56,7 @@ class Take:
             )
             self.recording = poses(recording, model)
             self.title = f"{int(data['iteration']):,} iterations"
-            self.lost_at = float(data["lost_at"])
+            self.lost_at, self.off_at = float(data["lost_at"]), float(data["off_at"])
 
     def status(self, seconds):
         """The line under the title: a clock for a plain motion, and for a try how it went once that is clear."""
@@ -64,6 +64,8 @@ class Take:
             return f"{seconds:.2f} s", BLACK
         if 0 <= self.lost_at <= seconds:
             return f"lost it at {self.lost_at:.1f} s", RED
+        if 0 <= self.off_at <= seconds:
+            return f"hand or foot off at {self.off_at:.1f} s", ORANGE
         return ("finished", GREEN) if seconds >= self.seconds else None
 
 
@@ -161,10 +163,12 @@ def draw(takes, size, angle):
 def save(frames, path):
     """Write the GIF with one set of colors for all of it, which keeps it small and stops it from flickering."""
     width, height = frames[0].size
-    sample = Image.new("RGB", (width, 4 * height + 40))
+    sample = Image.new("RGB", (width, 4 * height + 60))
     for i in range(4):
         sample.paste(frames[i * (len(frames) - 1) // 3], (0, i * height))
-    for i, color in enumerate((RED, GREEN)):  # the words are too small to get a color of their own otherwise
+    for i, color in enumerate(
+        (RED, ORANGE, GREEN)
+    ):  # the words are too small to get a color of their own otherwise
         sample.paste(color, (0, 4 * height + 20 * i, width, 4 * height + 20 * (i + 1)))
     palette = sample.quantize(COLORS)
     frames = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]

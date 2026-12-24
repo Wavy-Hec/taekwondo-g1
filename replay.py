@@ -21,10 +21,10 @@ import torch
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab_rl.entrypoints.backends.runner_rsl_rl import wrap_rsl_rl_env
 
-from tracking import ENDINGS, TASK, add_policy_args, load_policy, make_config
+from tracking import ENDINGS, LIMBS, TASK, add_policy_args, breaks, load_policy, make_config, take_out
 from train import parse
 
-RULES = [rule for rule in ENDINGS if rule != "motion_end"]
+RULES = [rule for rule in (*ENDINGS, LIMBS) if rule != "motion_end"]
 GRIP = 0.8  # the middle of training's 0.4 to 1.2
 
 
@@ -37,25 +37,12 @@ def calm_down(env_cfg):
     env_cfg.events.push_robot = env_cfg.events.base_mass = None
     grip = env_cfg.events.physics_material.params
     grip["static_friction_range"] = grip["dynamic_friction_range"] = (GRIP, GRIP)
-    rules = {rule: getattr(env_cfg.terminations, rule) for rule in RULES}
-    for rule in RULES:
-        setattr(env_cfg.terminations, rule, None)
-    return rules
-
-
-def broken_rules(task, command, rules):
-    """Which robots break which rule. Like Isaac Lab, it looks before the motion moves on to the next frame."""
-    command.time_steps -= 1
-    broken = {
-        rule: term.func(task, **term.params).nonzero().flatten().tolist() for rule, term in rules.items()
-    }
-    command.time_steps += 1
-    return broken
+    return take_out(env_cfg, RULES)
 
 
 @torch.inference_mode()
 def play(env, policies, rules):
-    """Run every policy on its own robot and note each robot's pose, and when it first broke a rule."""
+    """Run every policy on its own robot and note each robot's pose, and when it first broke each rule."""
     task = env.unwrapped
     command = task.command_manager.get_term("motion")
     robot = command.robot.data
@@ -63,24 +50,29 @@ def play(env, policies, rules):
     obs = env.get_observations()
 
     poses = []
-    lost = [None] * len(policies)
+    broken_at = [{} for _ in policies]
     for frame in range(command.motion.time_step_total):
         if frame > 0:
             obs, *_ = env.step(torch.cat([policy(obs[i : i + 1]) for i, policy in enumerate(policies)]))
-            for rule, robots in broken_rules(task, command, rules).items():
-                for i in robots:
-                    lost[i] = lost[i] or (frame * task.step_dt, ENDINGS[rule])
+            for name, rule in rules.items():
+                for i in breaks(rule, task, command).nonzero().flatten().tolist():
+                    broken_at[i].setdefault(name, frame * task.step_dt)
         if not (command.time_steps == frame).all():
             raise RuntimeError("the robots and the motion are not at the same frame")
         position = robot.root_link_pos_w.torch - task.scene.env_origins
         poses.append(torch.cat([position, robot.root_link_quat_w.torch, robot.joint_pos.torch], dim=1).cpu())
-    return torch.stack(poses, dim=1).numpy(), lost
+    return torch.stack(poses, dim=1).numpy(), broken_at
 
 
-def save(path, poses, command, iteration, lost):
-    """Write one robot's try, and the motion it was following, as Isaac Lab lays out its clips."""
+def save(path, poses, command, iteration, broken_at):
+    """Write one robot's try, and the motion it was following, as Isaac Lab lays out its clips.
+
+    Returns how it went. The robot has lost it when its body is off. A hand or foot alone is only noted.
+    """
     motion = command.motion
-    lost_at, reason = lost or (-1.0, "")
+    off_at = broken_at.pop(LIMBS, -1.0)
+    rule = min(broken_at, key=broken_at.get, default=None)
+    lost_at, reason = broken_at.get(rule, -1.0), ENDINGS.get(rule, "")
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         path,
@@ -94,9 +86,13 @@ def save(path, poses, command, iteration, lost):
         motion_body_pos_w=motion.body_pos_w[:, :1].cpu().numpy(),
         motion_body_quat_w=motion.body_quat_w[:, :1, [3, 0, 1, 2]].cpu().numpy(),
         iteration=iteration,
-        lost_at=lost_at,  # seconds, -1 if it never broke a rule
+        lost_at=lost_at,  # seconds, -1 if it never did
         lost_because=reason,
+        off_at=off_at,  # the first time a hand or foot was too high or too low, -1 if none was
     )
+    if rule:
+        return f"lost it at {lost_at:.1f} s: {reason}"
+    return "finished" if off_at < 0 else f"finished, with a hand or foot off at {off_at:.1f} s"
 
 
 def main():
@@ -120,12 +116,11 @@ def main():
         env = wrap_rsl_rl_env(gym.make(TASK, cfg=env_cfg), agent_cfg)
         loaded = [load_policy(path, env, agent_cfg) for path in args.checkpoint]
         policies, iterations = zip(*loaded, strict=True)
-        poses, lost = play(env, policies, rules)
+        poses, broken_at = play(env, policies, rules)
         command = env.unwrapped.command_manager.get_term("motion")
         for i, checkpoint in enumerate(args.checkpoint):
             path = args.save / f"{Path(checkpoint).stem}.npz"
-            save(path, poses[i], command, iterations[i], lost[i])
-            result = "lost it at {:.1f} s: {}".format(*lost[i]) if lost[i] else "finished"
+            result = save(path, poses[i], command, iterations[i], broken_at[i])
             print(f"{path}: {iterations[i]:,} iterations, {result}")
         env.close()
 

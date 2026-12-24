@@ -11,14 +11,18 @@ Then your own runs, each with the motion it was trained on:
 
 If the run was trained with changed settings, add the same ones at the end. The test stays the same.
 
-A try counts as finished when it breaks none of Isaac Lab's rules, and those only look at heights and at tilt. A
-robot that never turns in a spin kick can finish. So the score also says how far the robot is from where it should
-be, and how far it is turned or tilted away. These and the kick's height are averages over the tries that finished.
-The height is that of an ankle, of the foot that goes highest in the recording.
+A try is finished when it gets to the end of the motion and breaks none of Isaac Lab's rules. It is finished roughly
+when it gets there too, but a hand or foot was more than 25 cm too high or too low on the way. In a fast kick, being
+a moment late is enough for that. Any other try ends early: the body was too high or too low, or it tipped over.
 
-Isaac Lab's own `play --evaluate` also counts finished tries, but two things are missing from it. Training
-shoves the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved.
-And it doesn't measure the kick.
+These rules only look at heights and at tilt, so a robot that never turns in a spin kick can finish. That's why the
+score also says how far the robot is from where it should be, and how far it is turned or tilted away. These and the
+kick's height are averages over all tries that got to the end. The height is that of an ankle, of the foot that goes
+highest in the recording.
+
+Isaac Lab's own `play --evaluate` also counts finished tries, but some things are missing from it. Training shoves
+the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved. It ends every try
+in which a hand or foot is off. And it doesn't measure the kick.
 """
 
 import argparse
@@ -31,7 +35,7 @@ import torch
 from isaaclab.app import add_launcher_args, launch_simulation
 from isaaclab_rl.entrypoints.backends.runner_rsl_rl import wrap_rsl_rl_env
 
-from tracking import ENDINGS, TASK, add_policy_args, load_policy, make_config
+from tracking import ENDINGS, LIMBS, TASK, add_policy_args, breaks, load_policy, make_config, take_out
 from train import parse
 
 FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
@@ -45,8 +49,11 @@ ERRORS = {
 
 
 @torch.inference_mode()
-def run_tries(env, policy):
-    """Run every robot through its first try and note how it ended and what its feet did."""
+def run_tries(env, policy, limbs):
+    """Run every robot through its first try and note how it ended and what its feet did.
+
+    limbs is the rule about hands and feet, which doesn't end a try here.
+    """
     task = env.unwrapped
     command = task.command_manager.get_term("motion")
     feet = [command.cfg.body_names.index(name) for name in FEET]
@@ -63,16 +70,19 @@ def run_tries(env, policy):
     running = torch.ones(task.num_envs, dtype=torch.bool, device=task.device)
     peak = torch.zeros(task.num_envs, len(FEET), device=task.device)
     errors = {name: torch.zeros(task.num_envs, device=task.device) for name in ERRORS}
-    steps, ended_at = (torch.zeros(task.num_envs, device=task.device) for _ in range(2))
+    steps, wrong_at = (torch.zeros(task.num_envs, device=task.device) for _ in range(2))
     endings = {rule: torch.zeros_like(running) for rule in ENDINGS}
+    off = torch.zeros_like(running)  # whether a hand or foot was too high or too low at any moment
     for step in range(command.motion.time_step_total + 1):
         obs, _, dones, _ = env.step(policy(obs))
         ended = running & dones.bool()
         for rule in ENDINGS:
             endings[rule] |= ended & task.termination_manager.get_term(rule)
-        ended_at[ended] = step * task.step_dt
         running &= ~ended
         # a robot whose try just ended is already back at the start, so it is not measured any more
+        off_now = running & breaks(limbs, task, command)
+        wrong_at[(ended | off_now) & ~off] = step * task.step_dt  # the first thing that went wrong
+        off |= off_now
         heights = command.robot_body_pos_w[:, feet, 2]
         peak[running] = torch.maximum(peak[running], heights[running])
         for name, total in errors.items():
@@ -85,7 +95,8 @@ def run_tries(env, policy):
     return {
         "seconds": seconds,
         "endings": endings,
-        "ended_at": ended_at,
+        "off": off,
+        "wrong_at": wrong_at,
         "kick": peak[:, kicking],
         "recorded_kick": recording[:, kicking].max().item(),
         "errors": {name: total / steps.clamp(min=1) for name, total in errors.items()},
@@ -93,42 +104,48 @@ def run_tries(env, policy):
 
 
 def summarize(tries):
-    finished = tries["endings"]["motion_end"]
-    count = len(finished)
-    summary = {"tries": count, "seconds": round(tries["seconds"], 2), "finished": int(finished.sum())}
+    to_the_end = tries["endings"]["motion_end"]
+    finished = to_the_end & ~tries["off"]
+    summary = {"tries": len(finished), "seconds": round(tries["seconds"], 2)}
+    summary["finished"] = int(finished.sum())
+    summary["finished_roughly"] = int((to_the_end & tries["off"]).sum())
     # a try can break two rules in the same step, so these can add up to more than the tries that failed
     summary["ended_by"] = {
-        reason: int((tries["endings"][rule] & ~finished).sum())
+        reason: int((tries["endings"][rule] & ~to_the_end).sum())
         for rule, reason in ENDINGS.items()
         if rule != "motion_end"
     }
-    if finished.any():
-        summary["kick_height_m"] = round(tries["kick"][finished].mean().item(), 3)
+    if to_the_end.any():
+        summary["kick_height_m"] = round(tries["kick"][to_the_end].mean().item(), 3)
         for name, (result, scale) in ERRORS.items():
-            summary[result] = round(scale * tries["errors"][name][finished].mean().item(), 1)
+            summary[result] = round(scale * tries["errors"][name][to_the_end].mean().item(), 1)
     summary["recorded_kick_height_m"] = round(tries["recorded_kick"], 3)
     if not finished.all():
-        half_seconds = (tries["ended_at"][~finished] * 2).long()
-        summary["most_fail_at_s"] = torch.bincount(half_seconds).argmax().item() / 2
+        half_seconds = (tries["wrong_at"][~finished] * 2).long()
+        summary["most_go_wrong_at_s"] = torch.bincount(half_seconds).argmax().item() / 2
     return summary
 
 
 def report(summary):
     count = summary["tries"]
     print(f"\n{count} tries at a {summary['seconds']:.1f} s motion, each with one shove\n")
-    print(f"  {summary['finished']:>5}  {100 * summary['finished'] / count:5.1f}%  finished")
-    for reason, number in summary["ended_by"].items():
-        print(f"  {number:>5}  {100 * number / count:5.1f}%  {reason}")
-    if summary["finished"]:
+    results = {
+        "finished": summary["finished"],
+        "finished roughly: a hand or foot was too high or too low on the way": summary["finished_roughly"],
+        **summary["ended_by"],
+    }
+    for result, number in results.items():
+        print(f"  {number:>5}  {100 * number / count:5.1f}%  {result}")
+    if "kick_height_m" in summary:
         kick, recorded = summary["kick_height_m"], summary["recorded_kick_height_m"]
         place, angle = summary["place_error_cm"], summary["angle_error_deg"]
-        print("\n  in the tries that finished, on average")
+        print("\n  in the tries that got to the end, on average")
         print(f"  highest foot  {kick:.2f} m, {recorded:.2f} m in the recording")
         print(f"  pose          {summary['body_error_cm']:.1f} cm off")
         print(f"  whole robot   {place:.1f} cm from its place, {angle:.0f}° turned or tilted away")
-    if "most_fail_at_s" in summary:
-        start = summary["most_fail_at_s"]
-        print(f"  most fail     between {start:.1f} and {start + 0.5:.1f} s")
+    if "most_go_wrong_at_s" in summary:
+        start = summary["most_go_wrong_at_s"]
+        print(f"\n  most go wrong between {start:.1f} and {start + 0.5:.1f} s")
 
 
 def main():
@@ -148,10 +165,11 @@ def main():
     env_cfg, agent_cfg = make_config(args, args.tries, settings)
     env_cfg.seed = agent_cfg.seed = args.seed
     env_cfg.events.push_robot.resample_interval_on_reset = True
+    limbs = take_out(env_cfg, [LIMBS])[LIMBS]
     with launch_simulation(env_cfg, args):
         env = wrap_rsl_rl_env(gym.make(TASK, cfg=env_cfg), agent_cfg)
         policy, _ = load_policy(args.checkpoint, env, agent_cfg)
-        summary = summarize(run_tries(env, policy))
+        summary = summarize(run_tries(env, policy, limbs))
         report(summary)
         if args.save:
             args.save.parent.mkdir(parents=True, exist_ok=True)

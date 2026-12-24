@@ -12,8 +12,10 @@ ENDINGS = {
     "motion_end": "finished",
     "anchor_pos": "body too high or too low",
     "anchor_ori": "tipped over",
-    "ee_body_pos": "hand or foot too high or too low",
 }
+# The fourth rule: a hand or foot is too high or too low. In a fast kick that can happen to a robot that is only a
+# moment late and doesn't fall. So here it doesn't end the try, but it is noted
+LIMBS = "ee_body_pos"
 
 
 def add_policy_args(parser):
@@ -56,6 +58,22 @@ def make_config(args, robots, settings):
         env_cfg.sim.device = agent_cfg.device = args.device
     configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)
     return env_cfg, agent_cfg
+
+
+def take_out(env_cfg, rules):
+    """Stop these rules from ending a try. Returns them, to be checked with breaks()."""
+    taken = {rule: getattr(env_cfg.terminations, rule) for rule in rules}
+    for rule in rules:
+        setattr(env_cfg.terminations, rule, None)
+    return taken
+
+
+def breaks(rule, task, command):
+    """Which robots break a rule right now. Like Isaac Lab, it looks before the motion moves on to the next frame."""
+    command.time_steps -= 1
+    broken = rule.func(task, **rule.params)
+    command.time_steps += 1
+    return broken
 
 
 def load_policy(checkpoint, env, agent_cfg):
