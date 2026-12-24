@@ -10,22 +10,33 @@
 
 This plays the motion back without physics, so passing doesn't mean the robot can do it. It means the
 recording isn't broken. The limits below are set so that all six of Isaac Lab's own G1 clips pass.
+
+It also lists the moments with both feet off the floor, how far the body rises in them, and how far gravity would make
+it rise in that time. If those are far apart, the jump floats or drops too fast, and convert.py --jumps fixes it. If
+the hands or feet are too fast, convert.py --speed helps.
 """
 
 import argparse
 import re
 import time
+from typing import NamedTuple
 
 import mujoco
 import numpy as np
 
-from g1 import FEET, load_model, load_motion, poses, sole_heights
+from convert import GRAVITY
+from g1 import FEET, center_heights, load_model, load_motion, poses, sole_heights
 
-LONGEST_S = 10.0  # Isaac Lab ends every try here (episode_length_s)
+HANDS = ("left_wrist_yaw_link", "right_wrist_yaw_link")
+LONGEST_S = 60.0  # score.py ends a try here
+PRACTICE_S = 10.0  # training ends one here (episode_length_s), and practices longer motions in parts
 DEEPEST_FOOT_M = -0.05
 MOST_PAST_RANGE_DEG = 30
 FASTEST_BODY_M_S = 4.0
 DEEPEST_CONTACT_M = 0.03
+WORST_OFF_M = 0.25  # training ends a try when a hand or foot is this much too high or too low (ee_body_pos)
+LATE_S = 0.04  # the jump that comes already trained has its feet 0.02 to 0.04 s behind the motion
+OFF_THE_FLOOR_M, SHORTEST_JUMP_S = 0.03, 0.2  # what counts as a jump: both feet this high, for this long
 
 # the motors' top speeds in rad/s, from Isaac Lab's G1 (motion_tracking/config/g1/env_cfg.py)
 TOP_SPEED = {
@@ -41,7 +52,10 @@ def top_speed(joint):
 
 
 def check_length(motion):
-    return motion.seconds <= LONGEST_S, f"{motion.seconds:.1f} s (Isaac Lab ends a try at {LONGEST_S:.0f} s)"
+    text = f"{motion.seconds:.1f} s"
+    if motion.seconds > PRACTICE_S:
+        text += f", which training practices in parts of up to {PRACTICE_S:.0f} s"
+    return motion.seconds <= LONGEST_S, text
 
 
 def check_floor(motion, qpos, model):
@@ -103,14 +117,53 @@ def check_contact(motion, qpos, model):
     return deepest <= DEEPEST_CONTACT_M, text
 
 
-def highest_foot(motion, qpos, model):
-    """How high the ankle of the higher foot gets, the way score.py measures a kick."""
+def body_heights(bodies, qpos, model):
     data = mujoco.MjData(model)
-    heights = np.zeros((len(qpos), 2))
+    heights = np.zeros((len(qpos), len(bodies)))
     for frame, pose in enumerate(qpos):
         data.qpos[:] = pose
         mujoco.mj_kinematics(model, data)
-        heights[frame] = [data.body(foot).xpos[2] for foot in FEET]
+        heights[frame] = [data.body(body).xpos[2] for body in bodies]
+    return heights
+
+
+def check_late(motion, qpos, model):
+    """How far off a hand or foot is when the robot does everything right, but a moment too late."""
+    off = np.abs(np.diff(body_heights(FEET + HANDS, qpos, model), axis=0)) * motion.fps * LATE_S
+    frame, body = np.unravel_index(off.argmax(), off.shape)
+    name = (FEET + HANDS)[body].replace("_ankle_roll_link", " foot").replace("_wrist_yaw_link", " hand")
+    text = f"{LATE_S} s late, the {name} is {100 * off.max():.0f} cm off, at {frame / motion.fps:.1f} s"
+    return off.max() <= WORST_OFF_M, f"{text} (a try ends at {100 * WORST_OFF_M:.0f})"
+
+
+class Jump(NamedTuple):
+    """A moment with both feet off the floor."""
+
+    up: float  # the last second with a foot on the floor
+    down: float  # the next one
+    rise: float  # how far the body rises in between, in meters
+    gravity: float  # how far gravity makes it rise in that time
+
+
+def find_jumps(motion, model):
+    qpos = poses(motion, model)
+    in_the_air = sole_heights(qpos, model).min(axis=1) > OFF_THE_FLOOR_M
+    changes = np.flatnonzero(np.diff(in_the_air.astype(int), prepend=0, append=0))
+    center = center_heights(qpos, model)
+    jumps = []
+    for first, after in zip(changes[::2], changes[1::2], strict=True):
+        up, down = max(first - 1, 0), min(after, len(motion) - 1)
+        seconds = (down - up) / motion.fps
+        if seconds >= SHORTEST_JUMP_S:
+            path = center[up : down + 1]
+            rise = (path - np.linspace(path[0], path[-1], len(path))).max()
+            jumps.append(Jump(up / motion.fps, down / motion.fps, rise, GRAVITY * seconds**2 / 8))
+    return jumps
+
+
+def highest_foot(motion, qpos, model):
+    """How high the ankle of the higher foot gets, the way score.py measures a kick."""
+    heights = body_heights(FEET, qpos, model)
     frame, side = np.unravel_index(heights.argmax(), heights.shape)
     return f"{heights.max():.2f} m, {('left', 'right')[side]}, at {frame / motion.fps:.1f} s"
 
@@ -138,6 +191,7 @@ def run_checks(motion, model):
         "joint range": check_range(motion, model),
         "joint speed": check_speed(motion),
         "body speed": check_body(motion),
+        "hands and feet": check_late(motion, qpos, model),
         "self-contact": check_contact(motion, qpos, model),
     }
 
@@ -155,7 +209,10 @@ def main():
     results = run_checks(motion, model)
     print(f"{args.motion}: highest foot {highest_foot(motion, poses(motion, model), model)}")
     for name, (passed, text) in results.items():
-        print(f"  {'ok  ' if passed else 'LOOK'}  {name:<13} {text}")
+        print(f"  {'ok  ' if passed else 'LOOK'}  {name:<14} {text}")
+    for jump in find_jumps(motion, model):
+        text = f"the body rises {100 * jump.rise:.0f} cm. Gravity would make it {100 * jump.gravity:.0f}"
+        print(f"  jump  {jump.up:.2f}-{jump.down:.2f}      {text}")
     if args.show:
         show(motion, poses(motion, model), model)
     if not all(passed for passed, _ in results.values()):

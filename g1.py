@@ -46,7 +46,7 @@ def model_joints(model):
 
 
 def load_motion(path, model):
-    """Read a motion from GMR (.pkl), from convert.py (.csv) or from Isaac Lab (.npz)."""
+    """Read a motion from GMR (.pkl), from convert.py (.csv), or from Isaac Lab or KungfuAthleteBot (.npz)."""
     path = Path(path)
     if path.suffix == ".pkl":
         # GMR moves this same model, so its joints come in the model's order
@@ -56,11 +56,15 @@ def load_motion(path, model):
         motion = Motion(float(data["fps"]), data["root_pos"], data["root_rot"], data["dof_pos"], names)
     elif path.suffix == ".npz":
         data = np.load(path)
-        root = list(data["body_names"]).index("pelvis")
-        quat = data["body_quat_w"][:, root][:, [1, 2, 3, 0]]  # stored as w x y z
         fps = float(np.ravel(data["fps"])[0])
-        names = [str(name) for name in data["joint_names"]]
-        motion = Motion(fps, data["body_pos_w"][:, root], quat, data["joint_pos"], names)
+        if "qpos" in data:  # KungfuAthleteBot's clips, made with GMR: see poses() for the order
+            qpos = data["qpos"]
+            motion = Motion(fps, qpos[:, :3], qpos[:, [4, 5, 6, 3]], qpos[:, 7:], model_joints(model))
+        else:
+            root = list(data["body_names"]).index("pelvis")
+            quat = data["body_quat_w"][:, root][:, [1, 2, 3, 0]]  # stored as w x y z
+            names = [str(name) for name in data["joint_names"]]
+            motion = Motion(fps, data["body_pos_w"][:, root], quat, data["joint_pos"], names)
     elif path.suffix == ".csv":
         with open(path, newline="") as file:
             header = next(csv.reader(file))
@@ -111,4 +115,16 @@ def sole_heights(qpos, model):
         for side, (geom, vertices) in enumerate(soles):
             up = data.geom_xmat[geom].reshape(3, 3)[2]
             heights[frame, side] = (vertices @ up).min() + data.geom_xpos[geom][2]
+    return heights
+
+
+def center_heights(qpos, model):
+    """How high the robot's center of mass is in every frame, in meters."""
+    data = mujoco.MjData(model)
+    heights = np.zeros(len(qpos))
+    for frame, pose in enumerate(qpos):
+        data.qpos[:] = pose
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        heights[frame] = data.subtree_com[0][2]
     return heights

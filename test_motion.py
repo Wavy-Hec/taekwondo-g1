@@ -10,9 +10,9 @@ import sys
 import numpy as np
 import pytest
 
-from check import run_checks
-from convert import cut, on_the_floor, save
-from g1 import Motion, load_model, load_motion, model_joints, poses, sole_heights
+from check import find_jumps, run_checks
+from convert import GRAVITY, HIGHEST_JUMP_M, cut, on_the_floor, played_at, save, with_real_jumps
+from g1 import Motion, center_heights, load_model, load_motion, model_joints, poses, sole_heights
 
 MODEL = load_model()
 
@@ -58,13 +58,32 @@ def test_a_csv_without_names_is_refused(tmp_path):
         load_motion(tmp_path / "plain.csv", MODEL)
 
 
-def test_only_clips_at_30_fps_are_saved(tmp_path):
-    motion = standing()
-    motion.fps = 29.925  # GMR writes this for motion capture when the number of frames doesn't divide by 4
-    save(motion, tmp_path / "kick.csv")
+def test_every_clip_is_brought_to_30_fps():
+    motion = standing(frames=101)
+    motion.root_pos[:, 0] = np.arange(101) / 50  # walks at 1 m/s
     motion.fps = 50.0
-    with pytest.raises(SystemExit, match="50 fps"):
-        save(motion, tmp_path / "kick.csv")
+    now = played_at(motion, speed=1)
+    assert (now.fps, now.seconds) == (30, pytest.approx(motion.seconds))
+    np.testing.assert_allclose(np.diff(now.root_pos[:, 0]) * 30, 1)  # still at 1 m/s
+
+
+def test_slowing_down_changes_only_the_time():
+    motion = standing()
+    knee = motion.joint_names.index("left_knee_joint")
+    motion.joints[:, knee] = np.linspace(0.3, 1.3, 60)
+    slow = played_at(motion, speed=0.5)
+    assert slow.seconds == pytest.approx(2 * motion.seconds)
+    np.testing.assert_allclose(slow.joints[::2, knee], motion.joints[:, knee])
+
+
+def test_turning_goes_the_short_way():
+    motion = standing()
+    motion.root_quat[30:] *= -1  # the same direction, written the other way
+    np.testing.assert_allclose(
+        np.abs(played_at(motion, speed=0.7).root_quat),
+        np.abs(motion.root_quat[0])[None].repeat(85, 0),
+        atol=1e-9,
+    )
 
 
 def test_gmr_files_load(tmp_path):
@@ -72,6 +91,15 @@ def test_gmr_files_load(tmp_path):
     saved = {"fps": 30, "root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
     (tmp_path / "gmr.pkl").write_bytes(pickle.dumps(saved))
     np.testing.assert_allclose(poses(load_motion(tmp_path / "gmr.pkl", MODEL), MODEL), poses(motion, MODEL))
+
+
+def test_clips_in_mujoco_order_load(tmp_path):
+    motion = standing()
+    motion.root_quat = np.tile([0.1, 0.2, 0.3, 0.927], (60, 1))
+    np.savez(tmp_path / "278.npz", fps=50, qpos=poses(motion, MODEL))  # how KungfuAthleteBot saves them
+    loaded = load_motion(tmp_path / "278.npz", MODEL)
+    assert loaded.fps == 50
+    np.testing.assert_allclose(poses(loaded, MODEL), poses(motion, MODEL))
 
 
 def test_feet_end_up_on_the_floor():
@@ -91,6 +119,81 @@ def test_cut_keeps_the_seconds_asked_for():
     for end in (None, 8):
         with pytest.raises(SystemExit, match="leave nothing"):
             cut(standing(), 5, end)
+
+
+def floating_jump(frames, height=0.1, drift=0.1):
+    """A jump as it comes out of a video: too low for its time in the air, while the floor sinks away."""
+    motion = on_the_floor(standing(frames=90), MODEL)
+    motion.root_pos[30 : 31 + frames, 2] += height * np.sin(np.linspace(0, np.pi, frames + 1))
+    motion.root_pos[:, 2] -= np.linspace(0, drift, 90)
+    return motion, (1.0, 1.0 + frames / 30)  # when the feet leave the floor, and when they are back
+
+
+def heights(motion):
+    """Of the lower foot, and of the center of mass above where it starts."""
+    qpos = poses(motion, MODEL)
+    center = center_heights(qpos, MODEL)
+    return sole_heights(qpos, MODEL).min(axis=1), center - center[0]
+
+
+def test_a_jump_follows_gravity():
+    motion, jump = floating_jump(frames=12)  # gravity makes 0.4 s in the air 20 cm high
+    foot, center = heights(with_real_jumps(motion, MODEL, [jump]))
+    np.testing.assert_allclose(np.diff(center[30:43], 2) * 30**2, -GRAVITY)
+    assert center.max() == pytest.approx(GRAVITY * 0.4**2 / 8)
+    assert np.flatnonzero(foot > 1e-6).tolist() == list(range(31, 42))  # the timing stays
+
+
+def test_a_jump_is_no_higher_than_the_robot_can(capsys):
+    motion, jump = floating_jump(frames=24)  # gravity would make 0.8 s in the air 78 cm high
+    real = with_real_jumps(motion, MODEL, [jump])
+    foot, center = heights(real)
+    assert center.max() == pytest.approx(HIGHEST_JUMP_M, abs=0.01)
+    air = np.arange((foot > 1e-6).sum()) / 30
+    fall, _, _ = np.polyfit(air, center[foot > 1e-6], 2)
+    assert 2 * fall == pytest.approx(-GRAVITY, rel=0.02)
+    assert real.seconds == pytest.approx(motion.seconds - 0.8 + 0.54, abs=1 / 30)
+    assert "0.54 s instead of 0.80" in capsys.readouterr().out  # it isn't done silently
+
+
+def test_a_second_jump_is_right_too():
+    # the first one gets shorter, so the second one no longer starts exactly on a frame
+    motion, first = floating_jump(frames=19)
+    motion.root_pos[60:75, 2] += 0.4 * np.sin(np.linspace(0, np.pi, 15))
+    foot, center = heights(with_real_jumps(motion, MODEL, [first, (2.0, 2.0 + 14 / 30)]))
+    assert center[55:].max() == pytest.approx(GRAVITY * (14 / 30) ** 2 / 8, abs=0.005)
+    assert foot.min() == pytest.approx(0, abs=1e-9)
+
+
+def test_the_lower_foot_stands_on_the_floor_outside_jumps():
+    motion, jump = floating_jump(frames=12)
+    foot, _ = heights(with_real_jumps(motion, MODEL, [jump]))
+    np.testing.assert_allclose(np.delete(foot, range(31, 42)), 0, atol=1e-9)
+    foot, _ = heights(with_real_jumps(motion, MODEL, []))
+    np.testing.assert_allclose(foot, 0, atol=1e-9)
+
+
+def test_jumps_outside_the_clip_are_refused():
+    for jump in ((1.0, 5.0), (-1.0, 1.0), (1.5, 1.0)):
+        with pytest.raises(SystemExit, match="is not in the clip"):
+            with_real_jumps(standing(), MODEL, [jump])
+
+
+def test_a_floating_jump_is_found_and_then_fixed():
+    motion, (up, down) = floating_jump(frames=12, drift=0)
+    (jump,) = find_jumps(motion, MODEL)
+    assert (jump.up, jump.down) == (pytest.approx(up, abs=0.04), pytest.approx(down, abs=0.04))
+    assert jump.rise < jump.gravity / 1.5
+    (jump,) = find_jumps(with_real_jumps(motion, MODEL, [(jump.up, jump.down)]), MODEL)
+    assert jump.rise == pytest.approx(jump.gravity, rel=0.1)
+
+
+def test_a_jump_starts_with_a_foot_still_on_the_floor():
+    # a quick take-off: from one frame to the next, both feet are 20 cm up
+    motion = on_the_floor(standing(), MODEL)
+    motion.root_pos[20:30, 2] += 0.2
+    (jump,) = find_jumps(motion, MODEL)
+    assert (jump.up, jump.down) == (pytest.approx(19 / 30), pytest.approx(30 / 30))
 
 
 def test_standing_still_passes():
@@ -121,7 +224,11 @@ def test_broken_recordings_are_caught():
     crossed.joints[:, motion.joint_names.index("left_shoulder_roll_joint")] = -1.0  # an arm through the body
     assert "self-contact" in failed(crossed)
 
-    assert "length" in failed(on_the_floor(standing(frames=400), MODEL))
+    quick = on_the_floor(standing(), MODEL)
+    quick.root_pos[30:, 2] += 0.25  # in one frame, so a robot that is 0.04 s late is still down
+    assert "hands and feet" in failed(quick)
+
+    assert "length" in failed(on_the_floor(standing(frames=2000), MODEL))
     assert failed(motion) == set()
 
 
