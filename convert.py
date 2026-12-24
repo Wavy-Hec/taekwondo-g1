@@ -68,8 +68,7 @@ def other_jumps(motion, jumps):
         height[max(first - 6, 0) : last + 7] = 0  # 0.2 s around it, because a recording rises too early and lands late
     # where the feet get higher than 3 cm and where they come back, in pairs
     edges = np.flatnonzero(np.diff(height > 0.03, prepend=False, append=False)).reshape(-1, 2)
-    last = len(height) - 1
-    return [(max(up - 1, 0), min(down, last)) for up, down in edges if height[up:down].max() >= 0.1]
+    return [(max(up - 1, 0), min(down, len(height) - 1)) for up, down in edges if height[up:down].max() >= 0.1]
 
 
 def with_real_jumps(motion, jumps):

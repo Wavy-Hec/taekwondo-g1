@@ -25,7 +25,7 @@ from pathlib import Path
 
 from runs import HERE, ISAACLAB, TASK, TRAINERS, parse
 
-ITERATIONS, WARM_UP = 60, 30
+ITERATIONS, WARM_UP = 60, 30  # the first 30 are slower, so they don't count
 
 
 def measure(trainer, robots, device, settings):

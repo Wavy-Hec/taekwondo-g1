@@ -89,7 +89,7 @@ class Run:
     def load(cls, name):
         file = RESULTS / name / "run.json"
         if not file.exists():
-            names = sorted(file.parent.name for file in RESULTS.glob("*/run.json"))
+            names = sorted(other.parent.name for other in RESULTS.glob("*/run.json"))
             raise SystemExit(f"There is no run called {name}. There are: {', '.join(names) or 'none yet'}")
         return cls(name, **json.loads(file.read_text()))
 

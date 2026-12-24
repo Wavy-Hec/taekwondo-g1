@@ -82,6 +82,8 @@ class Clip:
 
 
 class Scene:
+    """A grey and a blue robot on a tiled floor, and a camera."""
+
     def __init__(self, size):
         self.model = mujoco.MjModel.from_xml_string(SCENE)
         pixels = 2 * size  # drawn at twice the size and then made smaller, for smooth edges

@@ -1,7 +1,7 @@
 """The G1 and its motions, shared by convert.py, check.py and render.py.
 
-A motion is a table with a row for every frame, the way MuJoCo wants it: the robot's position, its direction as w x y z,
-and the angles of its 29 joints, in meters and radians.
+A motion is a table with a row for every frame, the way MuJoCo wants it: the robot's position, its direction as a
+quaternion (w x y z), and the angles of its 29 joints, in meters and radians.
 """
 
 import pickle
@@ -32,8 +32,9 @@ class Motion(NamedTuple):
 def load_motion(path, prefix=""):
     """Read a .pkl from GMR, a .csv from convert.py, or a .npz from Isaac Lab, KungfuAthleteBot or replay.py.
 
-    They list the joints in different orders, so every joint is looked up by its name. replay.py's files also have the
-    motion that the robot followed, with the prefix "motion_".
+    Isaac Lab lists the joints in another order than the model, so they are looked up by name. GMR's files have no
+    names, but the same order as the model. replay.py's files also have the motion that the robot followed, with the
+    prefix "motion_".
     """
     path = Path(path)
     if path.suffix == ".pkl":
