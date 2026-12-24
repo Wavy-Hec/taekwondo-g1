@@ -243,7 +243,7 @@ def test_top_speeds():
 
 
 def save_replay(path, seconds=0.4, lost_at=-1.0, off_at=-1.0):
-    """What replay.py saves for a robot that stands still, with the joints in Isaac Lab's kind of order."""
+    """What replay.py saves for a robot that stands still, but with the joints in a random order."""
     path.parent.mkdir(exist_ok=True)
     order = np.random.default_rng(0).permutation(29)
     parts = {"body_pos_w": [STAND[:3]], "body_quat_w": [STAND[3:7]], "joint_pos": STAND[7:][order]}

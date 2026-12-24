@@ -7,10 +7,10 @@
     uv run convert.py kick.pkl kick.csv
     uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 3.23-3.87
 
-All times are seconds of the video, also with --speed. A jump goes from the last
-picture with a foot on the floor to the first one with a foot back. If there is
-none, write --jumps with nothing after it: gravity then shapes the jumps, and
-the lower foot stands on the floor the rest of the time.
+All times are seconds of the video, also with --speed. With --jumps, gravity
+shapes the jumps, and the lower foot stands on the floor the rest of the time. A
+jump goes from the last picture with a foot on the floor to the first one with a
+foot back. If there is none, write --jumps with nothing after it.
 """
 
 import argparse

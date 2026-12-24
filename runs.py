@@ -109,7 +109,8 @@ class Run:
     def checkpoints(self):
         """Its model_*.pt files, oldest first. The paths start in Isaac Lab's folder."""
         files = [file for folder in self.folders for file in (ISAACLAB / folder).glob("model_*.pt")]
-        whole = [str(file.relative_to(ISAACLAB)) for file in files if zipfile.is_zipfile(file)]  # or half written
+        # a .pt file is a zip file, unless it is only half written
+        whole = [str(file.relative_to(ISAACLAB)) for file in files if zipfile.is_zipfile(file)]
         return sorted(whole, key=number)
 
     def last_checkpoint(self):
