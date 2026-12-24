@@ -1,0 +1,20 @@
+# Runs the tests on GitHub after every push, so that a mistake shows up before a night of training
+name: tests
+on: push
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Install what drawing needs on a computer without a screen
+        run: sudo apt-get update && sudo apt-get install --yes libegl1 libgl1-mesa-dri
+      - name: Download the G1's 3D model, as setup.sh does
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie
+          git -C mujoco_menagerie sparse-checkout set unitree_g1
+      - run: uv run test_motion.py
+      - run: uv run test_training.py

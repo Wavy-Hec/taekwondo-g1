@@ -25,7 +25,8 @@ command -v nvidia-smi >/dev/null || stop "nvidia-smi is missing, so there is no 
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1)"
 oldest="$(printf '%s\n%s\n' "$driver" "$driver_needed" | sort -V | head -n 1)"
-[ "$oldest" = "$driver_needed" ] || stop "the driver is $driver, and Isaac Lab needs $driver_needed or newer"
+[ "$oldest" = "$driver_needed" ] || stop "the driver is $driver, and Isaac Lab needs $driver_needed or newer.
+Ubuntu's Additional Drivers app installs newer ones"
 
 say "The G1's 3D model"
 cd "$here"
