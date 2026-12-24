@@ -5,7 +5,7 @@
 """Draw motions on the G1 as GIFs. It needs neither Isaac Lab nor a graphics card.
 
     uv run render.py kick.csv                         # what the robot has to do
-    uv run render.py results/spinkick/model_5000.npz  # what a checkpoint does
+    uv run render.py results/spinkick/model_4000.npz  # what a checkpoint does
     uv run render.py results/spinkick/model_*.npz --together all.gif
 
 The see-through blue robot is the motion that a checkpoint tries to follow.
@@ -68,7 +68,7 @@ class Clip:
             self.title = f"{data['iteration']:,} iterations"
             self.blue = load_motion(path, "motion_")
             self.lost_at = data["lost_at"]
-            self.off_at = data.get("off_at", -1)  # older files don't have it
+            self.off_at = data["off_at"]
 
     def result(self, second):
         """How a try went, as soon as that is clear, and its color."""
@@ -82,6 +82,8 @@ class Clip:
 
 
 class Scene:
+    """A grey and a blue robot on a tiled floor, and a camera."""
+
     def __init__(self, size):
         self.model = mujoco.MjModel.from_xml_string(SCENE)
         pixels = 2 * size  # drawn at twice the size and then made smaller, for smooth edges

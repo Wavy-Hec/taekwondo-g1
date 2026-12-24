@@ -369,16 +369,6 @@ def test_compare(monkeypatch, capsys):
     assert capsys.readouterr().out == TABLE
 
 
-def test_compare_leaves_out_older_scores(monkeypatch, capsys):
-    save_score("older", 910)
-    file = runs.RESULTS / "older/score.json"
-    file.write_text(file.read_text().replace("finished_roughly", "something_else"))
-    monkeypatch.setattr(sys, "argv", ["compare.py"])
-    with pytest.raises(SystemExit, match="nothing to compare"):
-        compare.main()
-    assert "older has an older kind of score" in capsys.readouterr().out
-
-
 def test_hours():
     run = runs.Run("kick", "kick.csv", "ppo", 4096, 30_000, "cuda:0", [])
     run.save()

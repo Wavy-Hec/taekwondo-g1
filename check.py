@@ -77,8 +77,7 @@ def run_checks(motion):
 
 
 def show(motion):
-    import mujoco
-    import mujoco.viewer
+    import mujoco.viewer  # only here, because it needs a screen
 
     data = mujoco.MjData(MODEL)
     with mujoco.viewer.launch_passive(MODEL, data) as viewer:

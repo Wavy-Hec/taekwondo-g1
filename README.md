@@ -195,7 +195,7 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `bench.py` | Finds out how many robots to train at once |
 | `convert.py` | Turns GMR's motion into a file Isaac Lab trains on, and repairs its jumps |
 | `check.py` | Looks for a broken recording before a night is spent training on it |
-| `train.py` | Trains on one motion, and calls the next three while it does |
+| `train.py` | Trains on one motion, and calls the next three for the GIFs and the score |
 | `replay.py` | Lets a checkpoint try the motion once and saves what the robot did |
 | `render.py` | Draws that as a GIF, or any other motion |
 | `score.py` | Runs 1,000 tries and reports how many finish, why the rest end, and how high the kick goes |

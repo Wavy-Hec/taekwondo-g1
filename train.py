@@ -157,10 +157,14 @@ def show_commands(run):
     """With the checkpoint after 500 iterations as an example."""
     stamp = time.strftime(STAMP)
     checkpoint = f"logs/rsl_rl/{run.name}/{stamp}/model_500.pt"
-    print(f"# train, in {ISAACLAB}\n{shlex.join(run.train_command(stamp))}\n")
-    print(f"# let a checkpoint try the motion, in the same folder\n{shlex.join(run.replay_command(checkpoint))}\n")
-    print(f"# draw that, in any folder\n{shlex.join(render_command(run.replay_file(checkpoint)))}\n")
-    print(f"# score a checkpoint, in Isaac Lab's folder again\n{shlex.join(run.score_command(checkpoint))}")
+    commands = {
+        f"train, in {ISAACLAB}": run.train_command(stamp),
+        "let a checkpoint try the motion, in the same folder": run.replay_command(checkpoint),
+        "draw that, in any folder": render_command(run.replay_file(checkpoint)),
+        "score a checkpoint, in Isaac Lab's folder again": run.score_command(checkpoint),
+    }
+    for what, command in commands.items():
+        print(f"# {what}\n{shlex.join(command)}\n")
 
 
 def main():

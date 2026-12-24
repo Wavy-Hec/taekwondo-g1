@@ -7,10 +7,10 @@
     uv run convert.py kick.pkl kick.csv
     uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 3.23-3.87
 
-All times are seconds of the video, also with --speed. A jump goes from the last
-picture with a foot on the floor to the first one with a foot back. If there is
-none, write --jumps with nothing after it: gravity then shapes the jumps, and
-the lower foot stands on the floor the rest of the time.
+All times are seconds of the video, also with --speed. With --jumps, gravity
+shapes the jumps, and the lower foot stands on the floor the rest of the time. A
+jump goes from the last picture with a foot on the floor to the first one with a
+foot back. If there is none, write --jumps with nothing after it.
 """
 
 import argparse
@@ -68,8 +68,7 @@ def other_jumps(motion, jumps):
         height[max(first - 6, 0) : last + 7] = 0  # 0.2 s around it, because a recording rises too early and lands late
     # where the feet get higher than 3 cm and where they come back, in pairs
     edges = np.flatnonzero(np.diff(height > 0.03, prepend=False, append=False)).reshape(-1, 2)
-    last = len(height) - 1
-    return [(max(up - 1, 0), min(down, last)) for up, down in edges if height[up:down].max() >= 0.1]
+    return [(max(up - 1, 0), min(down, len(height) - 1)) for up, down in edges if height[up:down].max() >= 0.1]
 
 
 def with_real_jumps(motion, jumps):

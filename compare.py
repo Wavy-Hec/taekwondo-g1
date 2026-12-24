@@ -20,15 +20,8 @@ import runs
 
 def scored_runs():
     """All runs with a score, the best one first."""
-    scored = []
     names = [file.parent.name for file in runs.RESULTS.glob("*/run.json") if file.with_name("score.json").exists()]
-    for run in map(runs.Run.load, names):
-        if "finished_roughly" in run.score:
-            scored.append(run)
-        else:
-            print(f"{run.name} has an older kind of score. For a new one: uv run train.py --resume {run.name}")
-            print("  If that goes on training, press Ctrl+C once")
-    return sorted(scored, key=shares, reverse=True)
+    return sorted(map(runs.Run.load, names), key=shares, reverse=True)
 
 
 def shares(run):

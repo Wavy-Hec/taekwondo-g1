@@ -89,7 +89,7 @@ class Run:
     def load(cls, name):
         file = RESULTS / name / "run.json"
         if not file.exists():
-            names = sorted(file.parent.name for file in RESULTS.glob("*/run.json"))
+            names = sorted(other.parent.name for other in RESULTS.glob("*/run.json"))
             raise SystemExit(f"There is no run called {name}. There are: {', '.join(names) or 'none yet'}")
         return cls(name, **json.loads(file.read_text()))
 
@@ -109,7 +109,8 @@ class Run:
     def checkpoints(self):
         """Its model_*.pt files, oldest first. The paths start in Isaac Lab's folder."""
         files = [file for folder in self.folders for file in (ISAACLAB / folder).glob("model_*.pt")]
-        whole = [str(file.relative_to(ISAACLAB)) for file in files if zipfile.is_zipfile(file)]  # or half written
+        # a .pt file is a zip file, unless it is only half written
+        whole = [str(file.relative_to(ISAACLAB)) for file in files if zipfile.is_zipfile(file)]
         return sorted(whole, key=number)
 
     def last_checkpoint(self):
