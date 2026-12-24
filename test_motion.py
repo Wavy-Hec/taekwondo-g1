@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.10"
-# dependencies = ["mujoco>=3.2", "numpy", "pytest"]
+# requires-python = ">=3.11"
+# dependencies = ["mujoco>=4.1,<5", "numpy", "pytest"]
 # ///
 """uv run test_motion.py"""
 
@@ -58,6 +58,15 @@ def test_a_csv_without_names_is_refused(tmp_path):
         load_motion(tmp_path / "plain.csv", MODEL)
 
 
+def test_only_clips_at_30_fps_are_saved(tmp_path):
+    motion = standing()
+    motion.fps = 29.925  # GMR writes this for motion capture when the number of frames doesn't divide by 4
+    save(motion, tmp_path / "kick.csv")
+    motion.fps = 50.0
+    with pytest.raises(SystemExit, match="50 fps"):
+        save(motion, tmp_path / "kick.csv")
+
+
 def test_gmr_files_load(tmp_path):
     motion = standing()
     saved = {"fps": 30, "root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
@@ -74,9 +83,14 @@ def test_feet_end_up_on_the_floor():
 
 
 def test_cut_keeps_the_seconds_asked_for():
-    assert cut(standing(), 0.5, 1.5).seconds == pytest.approx(1.0)
-    with pytest.raises(SystemExit):
-        cut(standing(), 5, None)
+    motion = standing()
+    motion.root_pos = motion.root_pos * 0
+    motion.root_pos[:, 0] = np.arange(60) / 30  # each frame says which second it is
+    kept = cut(motion, 0.5, 1.5).root_pos[:, 0]
+    assert (kept[0], kept[-1]) == (0.5, 1.5)
+    for end in (None, 8):
+        with pytest.raises(SystemExit, match="leave nothing"):
+            cut(standing(), 5, end)
 
 
 def test_standing_still_passes():
@@ -102,6 +116,10 @@ def test_broken_recordings_are_caught():
     jump = on_the_floor(standing(), MODEL)
     jump.root_pos[30:, 0] += 0.5
     assert "body speed" in failed(jump)
+
+    crossed = on_the_floor(standing(), MODEL)
+    crossed.joints[:, motion.joint_names.index("left_shoulder_roll_joint")] = -1.0  # an arm through the body
+    assert "self-contact" in failed(crossed)
 
     assert "length" in failed(on_the_floor(standing(frames=400), MODEL))
     assert failed(motion) == set()

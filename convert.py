@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.10"
-# dependencies = ["mujoco>=3.2", "numpy"]
+# requires-python = ">=3.11"
+# dependencies = ["mujoco>=4.1,<5", "numpy"]
 # ///
 """Turn a motion saved by GMR into a file Isaac Lab can train on.
 
@@ -23,7 +23,7 @@ from g1 import ROOT_COLUMNS, Motion, load_model, load_motion, poses, sole_height
 
 def cut(motion, start, end):
     first = round(start * motion.fps)
-    last = len(motion) if end is None else round(end * motion.fps) + 1
+    last = len(motion) if end is None else min(round(end * motion.fps) + 1, len(motion))
     if not 0 <= first < last - 1:
         raise SystemExit(f"--start and --end leave nothing: the clip is {motion.seconds:.1f} s long")
     keep = slice(first, last)
@@ -41,7 +41,7 @@ def on_the_floor(motion, model):
 
 
 def save(motion, path):
-    if motion.fps != 30:
+    if abs(motion.fps - 30) > 0.5:
         raise SystemExit(
             f"This clip runs at {motion.fps:g} fps. GMR saves 30, and Isaac Lab expects 30 from a CSV."
         )

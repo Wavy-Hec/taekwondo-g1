@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.10"
-# dependencies = ["mujoco>=3.2", "numpy"]
+# requires-python = ">=3.11"
+# dependencies = ["mujoco>=4.1,<5", "numpy"]
 # ///
 """Look for problems in a motion before spending a night training on it.
 
