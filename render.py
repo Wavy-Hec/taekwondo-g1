@@ -67,6 +67,16 @@ class Take:
         return ("finished", GREEN) if seconds >= self.seconds else None
 
 
+def load(paths, model):
+    """A take for every file. Between different runs, the run's name says more than the number of iterations."""
+    takes = [Take(path, model) for path in paths]
+    tries = {path: take for path, take in zip(paths, takes, strict=True) if take.recording is not None}
+    if len({path.parent for path in tries}) > 1:
+        for path, take in tries.items():
+            take.title = path.parent.name
+    return takes
+
+
 class Stage:
     """The G1 and its ghost on an empty floor, with a camera that stands still."""
 
@@ -177,11 +187,11 @@ def main():
     args = parser.parse_args()
 
     model = load_model()
-    takes = [Take(path, model) for path in args.motions]
+    takes = load(args.motions, model)
     if args.together:
         save(draw(takes, args.size or 256, args.angle), args.together)
     else:
-        for path, take in zip(args.motions, takes):
+        for path, take in zip(args.motions, takes, strict=True):
             save(draw([take], args.size or 480, args.angle), path.with_suffix(".gif"))
 
 

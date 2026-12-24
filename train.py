@@ -109,12 +109,14 @@ class Run:
         start_from=None,
         first=0,
         folders=(),
+        hours=0.0,
     ):
         self.name, self.motion, self.trainer, self.settings = name, motion, trainer, list(settings)
         self.robots, self.iterations, self.device = robots, iterations, device
         self.start_from = start_from
         self.first = first  # Isaac Lab goes on counting from the policy it starts from
         self.folders = list(folders)  # one more each time it's resumed
+        self.hours = hours  # spent training so far, for compare.py
         self.results = RESULTS / name
         self.shown = {path.stem for path in self.results.glob("model_*.gif")}
 
@@ -137,6 +139,7 @@ class Run:
             "start_from",
             "first",
             "folders",
+            "hours",
         )
         (self.results / "run.json").write_text(
             json.dumps({k: getattr(self, k) for k in keep}, indent=2) + "\n"
@@ -259,6 +262,7 @@ def train(run, stamp):
     run.folders.append(f"logs/rsl_rl/{run.name}/{stamp}")
     run.save()
     print(f"Training {run.name}. Isaac Lab's output is in {log}\n  {shlex.join(command)}")
+    started = time.time()
     with open(log, "w") as file:
         training = subprocess.Popen(command, cwd=ISAACLAB, stdout=file, stderr=subprocess.STDOUT)
     try:
@@ -270,6 +274,9 @@ def train(run, stamp):
         print("\nStopping the training. Press Ctrl+C again to skip the GIFs and the score too.")
         training.wait()
         return
+    finally:
+        run.hours = round(run.hours + (time.time() - started) / 3600, 2)
+        run.save()
     if training.returncode:
         raise SystemExit(
             f"Isaac Lab stopped with an error. The end of {log} says why. Then: --resume {run.name}"

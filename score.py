@@ -13,8 +13,8 @@ If the run was trained with changed settings, add the same ones at the end. The 
 
 A try counts as finished when it breaks none of Isaac Lab's rules, and those only look at heights and at tilt. A
 robot that never turns in a spin kick can finish. So the score also says how far the robot is from where it should
-be, and how far it is turned or tilted away. These and the kick's height are averages over the tries that finished. The height
-is that of an ankle, of the foot that goes highest in the recording.
+be, and how far it is turned or tilted away. These and the kick's height are averages over the tries that finished.
+The height is that of an ankle, of the foot that goes highest in the recording.
 
 Isaac Lab's own `play --evaluate` also counts finished tries, but two things are missing from it. Training
 shoves the robot every 10 to 15 seconds, and a try is shorter than that, so a first try is never shoved.
@@ -120,14 +120,12 @@ def report(summary):
     for reason, number in summary["ended_by"].items():
         print(f"  {number:>5}  {100 * number / count:5.1f}%  {reason}")
     if summary["finished"]:
+        kick, recorded = summary["kick_height_m"], summary["recorded_kick_height_m"]
+        place, angle = summary["place_error_cm"], summary["angle_error_deg"]
         print("\n  in the tries that finished, on average")
-        print(
-            f"  highest foot  {summary['kick_height_m']:.2f} m, {summary['recorded_kick_height_m']:.2f} m in the recording"
-        )
+        print(f"  highest foot  {kick:.2f} m, {recorded:.2f} m in the recording")
         print(f"  pose          {summary['body_error_cm']:.1f} cm off")
-        print(
-            f"  whole robot   {summary['place_error_cm']:.1f} cm from its place, {summary['angle_error_deg']:.0f}° turned or tilted away"
-        )
+        print(f"  whole robot   {place:.1f} cm from its place, {angle:.0f}° turned or tilted away")
     if "most_fail_at_s" in summary:
         start = summary["most_fail_at_s"]
         print(f"  most fail     between {start:.1f} and {start + 0.5:.1f} s")

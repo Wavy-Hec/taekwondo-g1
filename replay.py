@@ -118,7 +118,8 @@ def main():
     rules = calm_down(env_cfg)
     with launch_simulation(env_cfg, args):
         env = wrap_rsl_rl_env(gym.make(TASK, cfg=env_cfg), agent_cfg)
-        policies, iterations = zip(*(load_policy(path, env, agent_cfg) for path in args.checkpoint))
+        loaded = [load_policy(path, env, agent_cfg) for path in args.checkpoint]
+        policies, iterations = zip(*loaded, strict=True)
         poses, lost = play(env, policies, rules)
         command = env.unwrapped.command_manager.get_term("motion")
         for i, checkpoint in enumerate(args.checkpoint):

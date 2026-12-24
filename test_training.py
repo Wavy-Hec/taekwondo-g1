@@ -7,6 +7,7 @@
 These run without Isaac Lab. score.py and replay.py need it, so setup.sh tries them for real.
 """
 
+import json
 import sys
 import zipfile
 
@@ -15,6 +16,7 @@ import pytest
 from PIL import Image
 
 import bench
+import compare
 import render
 import train
 from g1 import load_model, load_motion, model_joints, poses
@@ -202,6 +204,61 @@ def test_settings_can_follow_the_numbers_of_robots(monkeypatch):
         (4096, ["agent.seed=7"]),
         (8192, ["agent.seed=7"]),
     ]
+
+
+def test_the_hours_add_up_over_stops(monkeypatch, tmp_path):
+    run = make_run(hours=1.0)
+    train.ISAACLAB.mkdir()
+    monkeypatch.setattr(train.Run, "train_command", lambda run, stamp: ["true"])  # does nothing, successfully
+    monkeypatch.setattr(train.time, "sleep", lambda seconds: None)
+    clock = iter([0, 1800])
+    monkeypatch.setattr(train.time, "time", lambda: next(clock))
+    train.train(run, "now")
+    assert train.Run.load("kick").hours == 1.5
+
+
+def score(name, finished, motion="kick.csv", settings=(), **more):
+    """Leave behind what train.py does after a whole run."""
+    train.Run(name, motion, "ppo", 4096, 30_000, "cuda:0", settings, hours=9.5, **more).save()
+    result = {
+        "checkpoint": f"logs/{name}/model_29999.pt",
+        "tries": 1000,
+        "seconds": 4.5,
+        "finished": finished,
+    }
+    if finished:
+        result |= {
+            "kick_height_m": 1.38,
+            "body_error_cm": 4.1,
+            "place_error_cm": 20.4,
+            "angle_error_deg": 6.2,
+        }
+    (train.RESULTS / name / "score.json").write_text(json.dumps(result | {"recorded_kick_height_m": 1.4}))
+
+
+def test_runs_are_compared_with_the_best_on_top(capsys):
+    score("plain", 910)
+    score("hopeless", 0, settings=["agent.seed=7"])
+    score("best", 985, start_from="logs/rsl_rl/spinkick/now/model_29999.pt", first=30_000)
+    score("other", 500, motion="punch.csv")
+    make_run().save()  # still training, so it has no score yet
+    compare.show(compare.scored_runs())
+    kick, punch = capsys.readouterr().out.strip().split("\n\n")
+    assert kick.startswith("kick.csv: 4.5 s, and the highest foot at 1.40 m")
+    assert [line.split()[0] for line in kick.splitlines()[2:]] == ["98.5%", "91.0%", "0.0%"]
+    assert "best" in kick.splitlines()[2] and "from logs/rsl_rl/spinkick" in kick.splitlines()[2]
+    assert "agent.seed=7" in kick.splitlines()[4]
+    assert "other" in punch and "50.0%" in punch
+
+
+def test_side_by_side_gifs_of_several_runs_say_which_is_which(tmp_path):
+    for run in "ab":
+        (tmp_path / run).mkdir()
+        make_replay(tmp_path / run / "model_1.npz")
+    clip = make_replay(tmp_path / "clip.npz", plain=True)
+    a, b = (tmp_path / run / "model_1.npz" for run in "ab")
+    assert [take.title for take in render.load([clip, a, b], MODEL)] == ["clip", "a", "b"]
+    assert [take.title for take in render.load([clip, a], MODEL)] == ["clip", "5,000 iterations"]
 
 
 def test_progress_reads_the_newest_iteration(tmp_path):
