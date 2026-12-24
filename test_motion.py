@@ -1,129 +1,321 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mujoco>=4.1,<5", "numpy", "pytest"]
+# dependencies = ["mujoco>=4.1,<5", "numpy", "pillow", "pytest"]
 # ///
 """uv run test_motion.py"""
 
 import pickle
 import sys
+from collections import Counter
 
 import numpy as np
 import pytest
+from PIL import Image, ImageSequence
 
-from check import run_checks
-from convert import cut, on_the_floor, save
-from g1 import Motion, load_model, load_motion, model_joints, poses, sole_heights
+import render  # before the others, because it tells MuJoCo how to draw
+import check
+import convert
+from g1 import COLUMNS, JOINTS, MODEL, Motion, foot_height, load_motion, play
 
-MODEL = load_model()
+STAND = MODEL.key("stand").qpos
+KNEE, HIP = COLUMNS.index("left_knee_joint"), COLUMNS.index("left_hip_pitch_joint")
 
 
 def standing(frames=60):
-    """The G1 standing still for two seconds."""
-    pose = MODEL.key("stand").qpos
-    return Motion(
-        30.0,
-        np.tile(pose[:3], (frames, 1)),
-        np.tile(pose[[4, 5, 6, 3]], (frames, 1)),
-        np.tile(pose[7:], (frames, 1)),
-        model_joints(MODEL),
-    )
+    return Motion(30, np.tile(STAND, (frames, 1)))
 
 
-def failed(motion):
-    return {name for name, (passed, _) in run_checks(motion, MODEL).items() if not passed}
+def save_like_gmr(motion, path):
+    """GMR leaves out a video's first picture. KungfuAthleteBot's clips were made with it."""
+    qpos = motion.qpos[1:]
+    if path.suffix == ".npz":
+        np.savez(path, fps=30, qpos=qpos)
+    else:
+        parts = {"root_pos": qpos[:, :3], "root_rot": qpos[:, [4, 5, 6, 3]], "dof_pos": qpos[:, 7:]}
+        path.write_bytes(pickle.dumps({"fps": 30, **parts}))
+
+
+@pytest.fixture
+def run_convert(tmp_path, monkeypatch):
+    def run(motion, options=""):
+        save_like_gmr(motion, tmp_path / "kick.pkl")
+        files = [str(tmp_path / name) for name in ("kick.pkl", "kick.csv")]
+        monkeypatch.setattr(sys, "argv", ["convert.py", *files, *options.split()])
+        convert.main()
+        return load_motion(tmp_path / "kick.csv")
+
+    return run
 
 
 def test_joints_are_matched_by_name(tmp_path):
     motion = standing()
-    motion.joints = motion.joints + np.linspace(0, 0.2, 29)  # a different angle on every joint
-    order = np.random.default_rng(0).permutation(29)
-    shuffled = Motion(
-        30.0,
-        motion.root_pos,
-        motion.root_quat,
-        motion.joints[:, order],
-        [motion.joint_names[i] for i in order],
-    )
-    save(shuffled, tmp_path / "shuffled.csv")
-    loaded = load_motion(tmp_path / "shuffled.csv", MODEL)
-    np.testing.assert_allclose(poses(loaded, MODEL), poses(motion, MODEL), atol=1e-5)
+    motion.qpos[:, 7:] += np.linspace(0, 0.2, 29)  # a different angle on every joint
+    convert.save(motion, tmp_path / "kick.csv")
+    rows = [line.split(",") for line in (tmp_path / "kick.csv").read_text().splitlines()]
+    order = np.random.default_rng(0).permutation(len(rows[0]))
+    (tmp_path / "shuffled.csv").write_text("\n".join(",".join(row[i] for i in order) for row in rows))
+    np.testing.assert_allclose(load_motion(tmp_path / "shuffled.csv").qpos, motion.qpos, atol=1e-5)
 
 
-def test_a_csv_without_names_is_refused(tmp_path):
+@pytest.mark.parametrize(("file", "reason"), [("plain.csv", "no joint names"), ("kick.bvh", "expected a .pkl")])
+def test_other_files_are_refused(tmp_path, file, reason):
+    np.savetxt(tmp_path / file, standing().qpos, delimiter=",")
+    with pytest.raises(SystemExit, match=reason):
+        load_motion(tmp_path / file)
+
+
+def test_another_robot_is_refused(tmp_path):
+    (tmp_path / "kick.pkl").write_bytes(pickle.dumps({"fps": 30, "dof_pos": np.zeros((60, 43))}))
+    with pytest.raises(SystemExit, match="other joints"):
+        load_motion(tmp_path / "kick.pkl")
+
+
+@pytest.mark.parametrize("file", ["kick.pkl", "278.npz"])
+def test_gmr_files_keep_the_time_of_the_video(tmp_path, file):
     motion = standing()
-    np.savetxt(
-        tmp_path / "plain.csv", np.hstack([motion.root_pos, motion.root_quat, motion.joints]), delimiter=","
-    )
-    with pytest.raises(SystemExit, match="no joint names"):
-        load_motion(tmp_path / "plain.csv", MODEL)
-
-
-def test_only_clips_at_30_fps_are_saved(tmp_path):
-    motion = standing()
-    motion.fps = 29.925  # GMR writes this for motion capture when the number of frames doesn't divide by 4
-    save(motion, tmp_path / "kick.csv")
-    motion.fps = 50.0
-    with pytest.raises(SystemExit, match="50 fps"):
-        save(motion, tmp_path / "kick.csv")
-
-
-def test_gmr_files_load(tmp_path):
-    motion = standing()
-    saved = {"fps": 30, "root_pos": motion.root_pos, "root_rot": motion.root_quat, "dof_pos": motion.joints}
-    (tmp_path / "gmr.pkl").write_bytes(pickle.dumps(saved))
-    np.testing.assert_allclose(poses(load_motion(tmp_path / "gmr.pkl", MODEL), MODEL), poses(motion, MODEL))
-
-
-def test_feet_end_up_on_the_floor():
-    motion = standing()
-    motion.root_pos = motion.root_pos + [3, -2, 0.4]
-    placed = on_the_floor(motion, MODEL)
-    np.testing.assert_allclose(placed.root_pos[0, :2], 0, atol=1e-9)
-    assert abs(sole_heights(poses(placed, MODEL), MODEL).min()) < 1e-6
+    motion.qpos[:, 0] = np.arange(60) / 30  # each frame says which second of the video it is
+    motion.qpos[:, 3:7] = [0.927, 0.1, 0.2, 0.3]
+    save_like_gmr(motion, tmp_path / file)
+    loaded = load_motion(tmp_path / file)
+    assert (loaded.fps, len(loaded.qpos)) == (30, 60)
+    np.testing.assert_allclose(loaded.qpos[1:], motion.qpos[1:])
 
 
 def test_cut_keeps_the_seconds_asked_for():
     motion = standing()
-    motion.root_pos = motion.root_pos * 0
-    motion.root_pos[:, 0] = np.arange(60) / 30  # each frame says which second it is
-    kept = cut(motion, 0.5, 1.5).root_pos[:, 0]
+    motion.qpos[:, 0] = np.arange(60) / 30
+    kept = convert.cut(motion, 0.5, 1.5).qpos[:, 0]
     assert (kept[0], kept[-1]) == (0.5, 1.5)
-    for end in (None, 8):
-        with pytest.raises(SystemExit, match="leave nothing"):
-            cut(standing(), 5, end)
 
 
-def test_standing_still_passes():
-    assert failed(on_the_floor(standing(), MODEL)) == set()
+def test_turning_goes_the_short_way():
+    half = np.linspace(0, 0.75, 60)  # half the angle, so the robot turns by 86 degrees
+    qpos = standing().qpos
+    qpos[:, 3:7] = np.stack([np.cos(half), 0 * half, 0 * half, np.sin(half)], axis=1)
+    smooth = convert.retime(qpos, np.arange(60) / 20).qpos
+    np.testing.assert_allclose(np.linalg.norm(smooth[:, 3:7], axis=1), 1)
+    qpos[30:, 3:7] *= -1  # the same directions, written the other way
+    np.testing.assert_allclose(convert.retime(qpos, np.arange(60) / 20).qpos, smooth)
 
 
-def test_broken_recordings_are_caught():
-    motion = on_the_floor(standing(), MODEL)
-    knee = motion.joint_names.index("left_knee_joint")
+def test_the_feet_end_up_on_the_floor(run_convert):
+    motion = standing()
+    motion.qpos[:, :3] += [3, -2, 0.4]
+    motion.qpos[20:30, 2] += 0.3
+    place = np.tile([0, 0, STAND[2]], (60, 1))
+    np.testing.assert_allclose(run_convert(motion, "--jumps").qpos[:, :3], place, atol=0.005)
+    place[20:30, 2] += 0.3  # without --jumps, the clip only moves as a whole
+    np.testing.assert_allclose(run_convert(motion).qpos[:, :3], place, atol=0.005)
 
-    sunk = on_the_floor(standing(), MODEL)
-    sunk.root_pos[30, 2] -= 0.1
-    assert "floor" in failed(sunk)
 
-    bent = on_the_floor(standing(), MODEL)
-    bent.joints[:, knee] = MODEL.joint("left_knee_joint").range[1] + 0.7
-    assert "joint range" in failed(bent)
+def heights(motion):
+    """Of the lower foot, and of the center of mass above where it starts."""
+    center = np.array([data.subtree_com[0][2] for data in play(motion)])
+    return foot_height(motion), center - center[0]
 
-    glitch = on_the_floor(standing(), MODEL)
-    glitch.joints[30:, knee] += 1.0  # one frame, 30 rad/s
-    assert "joint speed" in failed(glitch)
 
-    jump = on_the_floor(standing(), MODEL)
-    jump.root_pos[30:, 0] += 0.5
-    assert "body speed" in failed(jump)
+def test_jumps_follow_gravity(run_convert, capsys):
+    motion = standing(90)
+    motion.qpos[33:46, 2] += 0.2 * np.sin(np.linspace(0, np.pi, 13))  # the recording is 0.1 s late
+    motion.qpos[54:67, 2] += 0.3 * np.sin(np.linspace(0, np.pi, 13))
+    motion.qpos[:, 2] -= np.linspace(0, 0.1, 90)  # and its floor sinks
+    motion.qpos[:, HIP] -= np.interp(range(90), [30, 42], [0, 1.5])  # a leg swings up
+    clip = run_convert(motion, "--start 0.2 --end 2.6 --speed 0.8 --jumps 1.8-2.2 --jumps 1-1.4")
+    assert capsys.readouterr().out.count("\n") == 1  # both jumps are known and short enough, so no warnings
+    assert clip.seconds == pytest.approx(3)
+    foot, center = heights(clip)
+    for first, last in ((30, 45), (60, 75)):  # 1-1.5 and 2-2.5 s, at this speed and from this start
+        fall = np.diff(center[first : last + 1], 2) * 30**2
+        np.testing.assert_allclose(fall, -9.81, atol=0.01)
+        assert foot[first + 1 : last].min() > 0.01
+        foot[first + 1 : last] = 0
+    np.testing.assert_allclose(foot, 0, atol=1e-5)  # on the floor in all other frames
 
-    crossed = on_the_floor(standing(), MODEL)
-    crossed.joints[:, motion.joint_names.index("left_shoulder_roll_joint")] = -1.0  # an arm through the body
-    assert "self-contact" in failed(crossed)
 
-    assert "length" in failed(on_the_floor(standing(frames=400), MODEL))
-    assert failed(motion) == set()
+def test_a_long_jump_gets_shorter(run_convert, capsys):
+    clip = run_convert(standing(120), "--jumps 1-1.8 2.2-2.6")
+    assert "The jump 1-1.8 is cut to 0.54 s" in capsys.readouterr().out
+    assert clip.seconds == pytest.approx(119 / 30 - 0.8 + 0.54, abs=1 / 30)
+    foot, center = heights(clip)
+    assert foot.min() == pytest.approx(0, abs=1e-5)
+    assert center[:50].max() == pytest.approx(0.36, abs=0.005)
+    assert center[50:].max() == pytest.approx(9.81 * 0.4**2 / 8, abs=0.005)
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ("--jumps 1-5", "not in the clip, or overlaps"),
+        ("--jumps 1.5-1", "not in the clip, or overlaps"),
+        ("--jumps 0.5-1 0.9-1.5", "not in the clip, or overlaps"),
+        ("--jumps 0.1-0.5 --start 0.3", "not in the clip, or overlaps"),
+        ("--start 5", "leave nothing"),
+        ("--start -1", "leave nothing"),
+        ("--end -1", "leave nothing"),
+        ("--speed 0", "2"),  # the exit code for wrong options
+    ],
+)
+def test_impossible_options_are_refused(run_convert, options, reason):
+    with pytest.raises(SystemExit, match=reason):
+        run_convert(standing(), options)
+
+
+def test_a_forgotten_jump_is_named(run_convert, capsys):
+    motion = standing(90)
+    motion.qpos[55:66, 2] += 0.3
+    motion.qpos[80:, 2] += 0.3
+    run_convert(motion, "--start 0.2 --speed 0.8 --jumps 0.5-0.8")
+    printed = capsys.readouterr().out
+    assert "in the air at 1.80-2.20 s" in printed
+    assert "in the air at 2.63-2.95 s" in printed  # up to the last frame, not further
+
+
+@pytest.fixture
+def run_check(tmp_path, monkeypatch, capsys):
+    """Runs check.py, and returns its exit code and what it prints."""
+
+    def run(motion):
+        convert.save(motion, tmp_path / "kick.csv")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["check.py", "kick.csv"])
+        code = 0
+        try:
+            check.main()
+        except SystemExit as stop:
+            code = stop.code
+        return code, [line.rstrip() for line in capsys.readouterr().out.splitlines()]
+
+    return run
+
+
+def test_standing_still_passes(run_check):
+    code, printed = run_check(standing())
+    assert code == 0
+    assert not any("LOOK" in line for line in printed)
+
+
+@pytest.mark.parametrize(
+    ("name", "frames", "column", "change"),
+    [
+        ("foot in the floor", 30, 2, -0.1),
+        ("joint past its range", slice(None), KNEE, 3.6),
+        ("motor speed", slice(30, None), KNEE, 1),
+        ("body speed", slice(30, None), 0, 0.5),
+        ("0.04 s late", slice(30, None), HIP, -1),
+        ("0.04 s late", slice(30, None), COLUMNS.index("left_shoulder_pitch_joint"), -1.5),
+        ("parts overlap", slice(None), COLUMNS.index("left_shoulder_roll_joint"), -1.2),
+    ],
+)
+def test_broken_recordings_are_caught(name, frames, column, change):
+    motion = standing()
+    motion.qpos[frames, column] += change
+    assert name in {name for name, limit, _, value, *_ in check.run_checks(motion) if value > limit}
+
+
+CHECKS = """\
+kick.csv: 2.0 s, highest foot 0.18 m, left, at 1.5 s
+
+                               worst  limit         at
+  LOOK  foot in the floor       10.2      5 cm    1.0 s
+  ok    joint past its range     0.0     30 °     0.0 s  left_hip_pitch_joint
+  LOOK  motor speed            150.0    100 %     1.5 s  left_knee_joint
+  ok    body speed               3.0      4 m/s   1.0 s
+  ok    0.04 s late             17.5     25 cm    1.5 s  left_ankle_roll_link
+  ok    parts overlap            0.0      3 cm    0.0 s
+"""
+
+
+def test_the_table_of_checks(run_check):
+    motion = standing(61)
+    motion.qpos[30, 2] -= 0.1  # in 1/30 s, so at 3 m/s
+    motion.qpos[45:, KNEE] += 1  # 30 rad/s, and the knee's motor reaches 20
+    assert run_check(motion) == (1, CHECKS.splitlines())
+
+
+def test_a_missing_number_does_not_pass(run_check):
+    motion = standing()
+    motion.qpos[30, KNEE] = np.nan
+    assert run_check(motion)[0] == 1
+
+
+def test_top_speeds():
+    assert Counter(map(check.top_speed, JOINTS)) == {20: 4, 32: 5, 22: 4, 37: 16}
+
+
+def save_replay(path, seconds=0.4, lost_at=-1.0, off_at=-1.0):
+    """What replay.py saves for a robot that stands still, with the joints in Isaac Lab's kind of order."""
+    path.parent.mkdir(exist_ok=True)
+    order = np.random.default_rng(0).permutation(29)
+    parts = {"body_pos_w": [STAND[:3]], "body_quat_w": [STAND[3:7]], "joint_pos": STAND[7:][order]}
+    parts = {name: np.stack([part] * (round(seconds * 50) + 1)) for name, part in parts.items()}
+    np.savez(
+        path,
+        **parts,
+        **{f"motion_{name}": part + 0.01 for name, part in parts.items()},
+        joint_names=[JOINTS[i] for i in order],
+        body_names=["pelvis"],
+        fps=50.0,
+        iteration=5000,
+        lost_at=lost_at,
+        off_at=off_at,
+    )
+    return path
+
+
+def test_a_replay_has_the_robot_and_the_motion(tmp_path):
+    clip = render.Clip(save_replay(tmp_path / "model_5000.npz"))
+    assert (clip.title, clip.robot.seconds) == ("5,000 iterations", 0.4)
+    np.testing.assert_allclose(clip.robot.qpos[0], STAND)
+    np.testing.assert_allclose(clip.blue.qpos[0], STAND + 0.01)
+
+
+@pytest.mark.parametrize(
+    ("lost_at", "off_at", "labels"),
+    [
+        (-1, -1, ["", "", "finished"]),
+        (0.2, -1, ["", "failed at 0.2 s", "failed at 0.2 s"]),
+        (-1, 0.2, ["", "hand or foot off at 0.2 s", "hand or foot off at 0.2 s"]),
+        (0.4, 0.2, ["", "hand or foot off at 0.2 s", "failed at 0.4 s"]),
+    ],
+)
+def test_labels(tmp_path, lost_at, off_at, labels):
+    clip = render.Clip(save_replay(tmp_path / "model_1.npz", lost_at=lost_at, off_at=off_at))
+    assert [clip.result(second)[0] for second in (0, 0.2, 0.4)] == labels
+
+
+def test_the_robot_has_a_shadow_everywhere():
+    scene, pictures = render.Scene(size=240), []
+    for forward in (0, 10):  # the tiles look the same every 2 m
+        motion = standing(1)
+        motion.qpos[:, 0] += forward
+        scene.aim(motion, angle=40)
+        pictures.append(np.asarray(scene.picture(motion.qpos[0], motion.qpos[0], show_blue=False), dtype=float))
+    different = np.abs(pictures[0] - pictures[1]).max(axis=2) > 20
+    assert different.sum() < 200  # it's 480 without the shadow
+
+
+def test_a_tile_is_1_m_wide():
+    scene, corners = render.Scene(size=48), []
+    for forward in (0, 1, 2):
+        motion = standing(1)
+        motion.qpos[:, 0] += forward
+        scene.aim(motion, angle=0)
+        corners.append(np.asarray(scene.picture(motion.qpos[0], motion.qpos[0], show_blue=False))[-1, 0, 0])
+    assert corners[0] == corners[2] != corners[1]
+
+
+def test_gifs_play_at_the_right_speed_side_by_side(tmp_path, monkeypatch):
+    drawn, result = [], render.Clip.result
+    monkeypatch.setattr(render.Clip, "result", lambda clip, second: drawn.append(second) or result(clip, second))
+    replays = [save_replay(tmp_path / run / "model_1.npz", seconds=0.1) for run in "ab"]
+    monkeypatch.setattr(sys, "argv", ["render.py", *map(str, replays), "--together", str(tmp_path / "ab.gif")])
+    render.main()
+    assert drawn[::2] == pytest.approx([0, 0.04, 0.08, 0.1])
+    with Image.open(tmp_path / "ab.gif") as gif:
+        assert gif.size == (2 * 256 + render.GAP, 256)
+        lengths = [picture.info["duration"] for picture in ImageSequence.Iterator(gif)]
+    assert sum(lengths) == 3 * 40 + render.LAST_PICTURE
 
 
 if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))
+    sys.exit(pytest.main([__file__, "-q", *sys.argv[1:]]))

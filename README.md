@@ -2,10 +2,14 @@
 
 Teaching a Unitree G1 humanoid my own taekwondo routine, in simulation.
 
+<img src="docs/spinkick.gif" width="49%" alt="A G1 does two jumping spin kicks in a row"> <img src="docs/backflip.gif" width="49%" alt="A G1 does a backflip from standing">
+
+*Two of the motions it has to learn. These are recordings, not results. The tiles are 1 m wide.*
+
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status: just started.** The scripts work, but I haven't trained anything yet, so there are no results.
+**Status: just started.** The scripts work, but I haven't trained anything yet.
 
 ## The routine
 
@@ -14,21 +18,22 @@ Bow, front kick, jumping spin kick, bow. A backflip at the end if it works.
 ## Setup
 
 Needs an NVIDIA graphics card, driver 595.58.03 or newer, Ubuntu 22.04 or newer, [uv](https://docs.astral.sh/uv/) and
-about 10 GB of disk space, plus 5 GB for every run with SuperMimic. I use an RTX 5080.
+10 GB of disk space. I use an RTX 5080.
 
 ```bash
 git clone https://github.com/Wavy-Hec/taekwondo-g1 ~/taekwondo-g1
 ```
 
 ```bash
-bash ~/taekwondo-g1/setup.sh
+cd ~/taekwondo-g1 && bash setup.sh
 ```
 
-This checks the driver, downloads the G1's 3D model and the spin kick, and installs Isaac Lab in `~/isaaclab-g1` at the
-exact version I use. At the end it scores a jump that comes already trained, and draws it in `results/jump`. Nearly all
-of its 1,000 tries should finish.
+This installs Isaac Lab in `~/isaaclab-g1`, at the exact version I use. If it stops, it says what is missing. Fix that
+and run it again. At the end it draws a jump that comes already trained, in `results/jump`, and scores it. Nearly all of
+its 1,000 tries should finish.
 
-Everything below runs from this folder, `~/taekwondo-g1`. Find out how many robots the card can train at once:
+Everything below runs from `~/taekwondo-g1`. Find out how many robots the card should train at once. Take the row with
+the fewest hours. It ends with the options for `train.py`:
 
 ```bash
 uv run bench.py
@@ -36,24 +41,19 @@ uv run bench.py
 
 ## Step 1: the spin kick that comes with Isaac Lab
 
-The clip is two jumping spin kicks in a row. The foot reaches 1.40 m, and the G1 is about 1.32 m tall. Look at it first:
+The clip is two jumping spin kicks in a row. The foot reaches 1.40 m, and the G1 is 1.32 m tall. Train on it, with the
+options from `bench.py` here and in the next steps:
 
 ```bash
-uv run check.py g1_spinkick.npz --show
+uv run train.py g1_spinkick.npz --name spinkick --robots 4096 --iterations 30000
 ```
 
-Then train on it, with the number of robots that `bench.py` found best:
+This runs for hours, so turn off automatic suspend first. GIFs of what the robot can do so far appear in
+`results/spinkick`. The grey robot is the policy, and the blue one is the motion it follows. In this clip the blue one
+floats in its jumps, so the grey one lands first. At the end come a GIF with all of them side by side, and
+[the score](docs/rules.md#the-score).
 
-```bash
-uv run train.py g1_spinkick.npz --name spinkick --robots 4096
-```
-
-This runs for hours, so turn off automatic suspend first, or the computer may fall asleep. While it runs, GIFs of what
-the robot can do so far appear in `results/spinkick`. The grey robot is the policy, and the blue one is the motion it
-tries to follow. At the end there are two more files: `progress.gif`, with all of them side by side, and `score.json`.
-
-Ctrl+C stops the training early, and still makes the GIFs and the score, with the last checkpoint. The up to 500
-iterations after it are lost. To carry on with it later:
+Ctrl+C stops the training and goes straight to the end. To carry on later:
 
 ```bash
 uv run train.py --resume spinkick
@@ -67,131 +67,147 @@ uv run --directory ~/isaaclab-g1 tensorboard --logdir logs/rsl_rl
 
 ## Step 2: my own moves
 
-1. Film the move: phone on a tripod, 60 fps, bright light, whole body in frame the whole time.
-2. Get the body motion from the video with GVHMR. Use [this fork](https://github.com/ryanrudes/gvhmr): it installs on
-   RTX 50 cards, and it brings a 60 fps video down to the 30 that GVHMR expects. The original would play it at half
-   speed. Set it up once. It needs `exiftool` to read the camera's lens from the phone's original file, or distances come
-   out wrong. It also asks for free [SMPL-X](https://smpl-x.is.tue.mpg.de/) and [SMPL](https://smpl.is.tue.mpg.de/)
-   accounts:
+Set up two tools once. [GVHMR](https://github.com/ryanrudes/gvhmr) gets the body motion out of a video. This fork
+installs on RTX 50 cards, and the original would play a 60 fps video at half speed. It reads the camera's lens from the
+video with exiftool. mpv is for finding the moments of a jump:
 
 ```bash
-sudo apt install libimage-exiftool-perl
+sudo apt install libimage-exiftool-perl mpv
 ```
+
+GVHMR asks for free [SMPL-X](https://smpl-x.is.tue.mpg.de/) and [SMPL](https://smpl.is.tue.mpg.de/) accounts:
 
 ```bash
 git clone https://github.com/ryanrudes/gvhmr ~/gvhmr && cd ~/gvhmr && scripts/install.sh --cuda cu128 -y && bin/gvhmr auth smpl
 ```
 
-   Then, for every video, from `~/gvhmr`:
+[GMR](https://github.com/YanjieZe/GMR) moves it onto the G1. It needs a body model that GVHMR has downloaded:
 
 ```bash
-bin/gvhmr demo ~/taekwondo-g1/kick.mp4 -s
+git clone https://github.com/YanjieZe/GMR ~/GMR && mkdir -p ~/GMR/assets/body_models/smplx && cp ~/gvhmr/inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz ~/GMR/assets/body_models/smplx/
 ```
 
-   The motion is now in `~/gvhmr/outputs/demo/kick/hmr4d_results.pt`. `-s` says that the camera stood still, and takes
-   the body's path from how it looks to the camera. If a jump comes out too high or too low, delete `outputs/demo/kick`
-   and add `--no-incam-world-traj`. Delete that folder for a new video with the same name too, or it shows the old result.
+Then, for every move:
 
-3. Move it onto the G1 with [GMR](https://github.com/YanjieZe/GMR), from its folder. Once, give it the body model that
-   GVHMR downloaded:
+1. Film it: phone on a tripod, 60 fps, bright light, whole body in frame the whole time. Copy the original file from the
+   phone to `~/taekwondo-g1/kick.mp4`. Only that one says which lens it was, and without it distances come out wrong.
+2. Get the body motion. `-s` says that the camera stood still. For a new video with the same name, delete
+   `~/gvhmr/outputs/demo/kick` first:
+
+   ```bash
+   cd ~/gvhmr && bin/gvhmr demo ~/taekwondo-g1/kick.mp4 -s
+   ```
+
+3. Move it onto the G1:
+
+   ```bash
+   cd ~/GMR && uv run scripts/gvhmr_to_robot.py --gvhmr_pred_file ~/gvhmr/outputs/demo/kick/hmr4d_results.pt --robot unitree_g1 --save_path ~/taekwondo-g1/kick.pkl
+   ```
+
+4. Find out when the move starts and ends, and for every jump the last picture with a foot on the floor and the first
+   one with a foot back. mpv shows the time. Space pauses, and `.` and `,` go one picture forward and back:
+
+   ```bash
+   cd ~/taekwondo-g1 && mpv --osd-level=2 --osd-fractions kick.mp4
+   ```
+
+5. Convert it with these times. Several jumps get a space in between. For a move without one, write `--jumps` with
+   nothing after it:
+
+   ```bash
+   uv run convert.py kick.pkl kick.csv --start 1.5 --end 6 --jumps 3.23-3.87
+   ```
+
+6. Check it. If it says `LOOK`, [here is what helps](docs/rules.md#checkpy):
+
+   ```bash
+   uv run check.py kick.csv --show
+   ```
+
+7. Train on it. If I change the motion later, it needs a new name, or `compare.py` mixes them up:
+
+   ```bash
+   uv run train.py kick.csv
+   ```
+
+## Step 3: the backflip
+
+[KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) is a free collection of martial arts moves
+that are already on the G1. Number 278 starts with a backflip:
 
 ```bash
-mkdir -p assets/body_models/smplx && cp ~/gvhmr/inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz assets/body_models/smplx/
-```
-
-   Then, for every motion:
-
-```bash
-uv run scripts/gvhmr_to_robot.py --gvhmr_pred_file ~/gvhmr/outputs/demo/kick/hmr4d_results.pt --robot unitree_g1 --save_path ~/taekwondo-g1/kick.pkl
-```
-
-4. Back in `~/taekwondo-g1`, convert it, keeping only the seconds with the move in them, and check it:
-
-```bash
-uv run convert.py kick.pkl kick.csv --start 1.5 --end 6
+curl --location --output backflip.npz https://huggingface.co/datasets/LuluCao/KungfuAthleteBot/resolve/ff09f3795dc99bef73b21413b03fa8470917a22c/kungfu_athlete_for_g1_29dof/datasets/org_smooth/kongfu_jump_smoothed/278/278.npz
 ```
 
 ```bash
-uv run check.py kick.csv --show
+uv run convert.py backflip.npz backflip.csv --end 1.3 --speed 0.6 --jumps 0.72-1.02
 ```
-
-5. Train on it:
 
 ```bash
-uv run train.py kick.csv
+uv run train.py backflip.csv env.terminations.ee_body_pos.params.threshold=0.5
 ```
+
+The file says 50 frames per second, but it was recorded at 30, so `--speed 0.6` is the real speed. The jump is from 1.20
+to 1.70 s in [the video](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot/resolve/ff09f3795dc99bef73b21413b03fa8470917a22c/kungfu_gvhmr_video_demo/collection_gvhmr/jump/278/278.mp4), and at 0.6 times that in the file.
+`check.py` marks `0.04 s late`: the feet are too fast, and a flip can't be slower. So the last setting lets hands and
+feet be 50 cm too high or too low before a try ends, instead of 25.
 
 ## Trying ideas
 
-Any of Isaac Lab's settings can go at the end of `train.py`. Give the run its own name, and compare its `score.json` and
-GIFs with the others. Every run gets the same test, whatever was changed for its training: Isaac Lab's own rules,
-shoves, sensor noise, starting positions, and random weight and grip. I haven't tried any of these yet:
+Any of Isaac Lab's settings can go at the end of `train.py`. Give the run its own `--name`. Then this puts all runs on
+the same motion in one table, with the best on top, and in one GIF:
+
+```bash
+uv run compare.py
+```
+
+I haven't tried any of these yet:
 
 | Idea | Add this |
 | --- | --- |
-| Train with SuperMimic, the newer method in Isaac Lab. It practices in its own predictions of what the robot will do. [Someone else's version](https://github.com/rzc156/supermimic-rtx5080) learned 38 of 40 motions in 2.7 hours on an RTX 5080 | `--trainer supermimic` |
-| Start from the spin kick instead of from nothing | `--start-from spinkick` |
-| Give a fast kick more room. A foot may be 50 cm too high or low before a try ends, instead of 25 | `env.terminations.ee_body_pos.params.threshold=0.5` |
+| SuperMimic, a newer, experimental method in Isaac Lab. [Someone else's version](https://github.com/rzc156/supermimic-rtx5080) learned 38 of 40 motions in 2.7 hours on an RTX 5080 | `--trainer supermimic` |
+| Start from the spin kick instead of from nothing. `pretrained` starts from the jump that comes already trained | `--start-from spinkick` |
+| More room for a fast kick, as for the backflip | `env.terminations.ee_body_pos.params.threshold=0.5` |
 | Scale everything the policy sees to a similar size, like [BeyondMimic](https://github.com/HybridRobotics/whole_body_tracking), where this task comes from | `agent.actor.obs_normalization=true agent.critic.obs_normalization=true` |
-| Practice the two seconds before a mistake too, as BeyondMimic's paper describes | `env.commands.motion.adaptive_kernel_size=3` |
+| Practice the two seconds before a mistake too, as in BeyondMimic's paper | `env.commands.motion.adaptive_kernel_size=3` |
 | BeyondMimic's sensor noise for joint speeds, a third of Isaac Lab's | `env.observations.policy.joint_vel.noise.n_min=-0.5 env.observations.policy.joint_vel.noise.n_max=0.5` |
+
+The clip's spin kicks are in the air for 0.8 s, but the body rises only 16 cm. Gravity would make it rise 78. To see if
+the robot learns it faster with real jumps, train on this:
+
+```bash
+uv run convert.py g1_spinkick.npz spinkick-real.csv --jumps 2.07-2.87 4.67-5.47
+```
 
 ## Later
 
 - Kicks without filming: [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) has 21 motion-captured
-  martial arts kicks, free to use with credit. GMR reads them in the SMPL-X format from
-  [AMASS](https://amass.is.tue.mpg.de/).
+  martial arts kicks, free to use with credit. GMR reads them in [AMASS](https://amass.is.tue.mpg.de/)'s SMPL-X format.
 - Put a target where the foot passes and count hits.
-- A backflip, starting from a motion capture recording.
 
 ## The scripts
+
+Every limit and default that changes a result is in [docs/rules.md](docs/rules.md), with the reason for it.
 
 | File | What it does |
 | --- | --- |
 | `setup.sh` | Gets a new computer ready |
 | `bench.py` | Finds out how many robots to train at once |
-| `convert.py` | Turns GMR's motion into a file Isaac Lab trains on, with every joint named |
+| `convert.py` | Turns GMR's motion into a file Isaac Lab trains on, and repairs its jumps |
 | `check.py` | Looks for a broken recording before a night is spent training on it |
 | `train.py` | Trains on one motion, and calls the next three while it does |
 | `replay.py` | Lets a checkpoint try the motion once and saves what the robot did |
 | `render.py` | Draws that as a GIF, or any other motion |
 | `score.py` | Runs 1,000 tries and reports how many finish, why the rest end, and how high the kick goes |
-| `g1.py` | Loads the robot and its motions |
-| `tracking.py` | Sets up Isaac Lab's task for `score.py` and `replay.py` |
-| `test_motion.py`, `test_training.py` | The tests: `uv run test_motion.py` |
-
-## Worth knowing
-
-**Shoves.** Training shoves the robot every 10 to 15 seconds to make it robust. A try lasts less than 10, so when Isaac
-Lab's own evaluation scores first tries, none of them get shoved. `score.py` gives every robot one shove at a random
-moment.
-
-**Finished doesn't mean it turned.** Isaac Lab's rules only look at heights and at tilt. A robot that does the spin kick
-without spinning breaks none of them. So look at the GIF, and at two numbers in the score: `angle_error_deg` is how far
-the robot is turned or tilted away, and `place_error_cm` is how far it is from its place.
-
-**GIFs are not the score.** For a GIF, a checkpoint gets one calm try: no shoves, no sensor noise, a robot of normal
-weight, and average grip. Isaac Lab would end a try when the body is 25 cm too high or too low, when a hand or foot is,
-or when the robot tips over. In a GIF the robot carries on, and the label says when it "lost it".
-
-**The spin kick floats.** In the clip, both feet are off the floor for 0.76 s while the body rises only 15 cm. Real
-gravity needs 71 cm for that. The robot can't copy it exactly, so in the GIFs it will land before the blue one does.
-
-**Where the numbers come from.** 4,096 robots and 30,000 iterations are Isaac Lab's own. SuperMimic gets 2,048 robots
-and batches of 2,048 instead of Isaac Lab's 4,096, which ran out of memory on [someone else's RTX
-5080](https://github.com/rzc156/supermimic-rtx5080). That run was at its best after 40,000 iterations, so that is how
-long it trains here. A GIF comes after 0, 500, 1,000, 2,000, 4,000... iterations, so each one shows twice the practice of
-the one before. SuperMimic skips 500.
-
-**Compare iterations only within a run.** In one iteration, every robot takes 24 steps with PPO and 1 with SuperMimic. A
-run with `--start-from` goes on counting where the other one stopped. With 8,192 robots, `--iterations 15000` is as much
-practice as 30,000 with 4,096.
-
-**Joint order.** GMR and the simulated G1 list the joints leg by leg. Isaac Lab's ready-made clips list them across the
-body: left hip, right hip, waist. Joints in the wrong order load without an error, so everything here goes by name.
+| `compare.py` | Puts all runs on the same motion in one table and one GIF |
+| `g1.py` | Shared by the scripts for motions: the robot, and how to read a motion |
+| `runs.py` | Shared by the scripts for training: the two methods, and a run with its files |
+| `tracking.py` | Shared by the scripts inside Isaac Lab: the task and its rules |
+| `test_motion.py`, `test_training.py` | The tests: `uv run test_motion.py`. GitHub also runs them after every push |
 
 ## Credits
 
 The training task and the spin kick are from [Isaac Lab](https://github.com/isaac-sim/IsaacLab). The G1 model is from
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), made by Unitree Robotics. The motion comes from
-video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR).
+video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR). The backflip is from
+[KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0).

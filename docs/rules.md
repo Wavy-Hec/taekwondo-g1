@@ -1,0 +1,115 @@
+# Rules and numbers
+
+Every limit and default that changes a result, and why it is there.
+
+## `convert.py`
+
+| Rule | Why |
+| --- | --- |
+| With `--jumps`, gravity shapes the jumps, and the lower foot stands on the floor the rest of the time. The pose stays the same | A video doesn't show well how high a body is. In 139 clips made with GVHMR and GMR, a foot typically sinks 7 cm into the floor |
+| Without `--jumps`, the whole clip moves up or down until the lower foot's median height is 0 | The median ignores jumps and single bad pictures |
+| In a jump the body rises 36 cm at most. That takes 0.54 s, and a longer jump gets shorter | The jump that comes already trained goes this high |
+| `--speed 0.7` also makes a jump longer, so the body has to rise twice as far | Gravity doesn't get slower |
+| Other moments in the air are named, if both feet are 10 cm up at some point and it's not within 0.2 s of a jump. They start and end at 3 cm | Maybe I forgot a jump. The times come from the recording and can be half a second off, so read them off the video. If I'm not in the air there, `--jumps` has already fixed it |
+| `--start`, `--end` and `--jumps` are seconds of the video. After that, seconds count from the start of the clip | `uv run render.py kick.csv` draws a GIF with that clock |
+| Every clip starts at the origin and has 30 frames per second | Isaac Lab expects 30. Jumps start and end on the nearest 1/30 s |
+| In motions from GMR and KungfuAthleteBot, the first frame is there twice | GMR leaves out the video's first picture, so all times would be a frame early |
+| Joints go by name | GMR and the simulated G1 list them leg by leg, and Isaac Lab's clips across the body: left hip, right hip, waist. In the wrong order they load without an error |
+
+## `check.py`
+
+`LOOK` marks what is over its limit. Passing means that the recording isn't broken, not that the robot can do it. All
+six of Isaac Lab's own G1 clips pass.
+
+| Check | Limit | What it is |
+| --- | --- | --- |
+| foot in the floor | 5 cm | How deep the lowest point of a foot is in the floor |
+| joint past its range | 30° | How much further a joint bends than the G1's can |
+| motor speed | 100% | How fast a joint turns, compared with the top speed of its motor in Isaac Lab. In rad/s, that is 20 for knee and hip roll, 32 for hip pitch, hip yaw and waist yaw, 22 for wrist pitch and yaw, and 37 for the rest |
+| body speed | 4 m/s | How fast the pelvis moves |
+| 0.04 s late | 25 cm | How much too high or too low a hand or foot is if the robot does everything right, but a moment too late. Sideways doesn't count. Training ends a try at 25 cm, and the trained jump's feet are 0.02 to 0.04 s late |
+| parts overlap | 3 cm | How deep two parts of the robot are in each other |
+
+| Problem | What helps |
+| --- | --- |
+| Too fast: `0.04 s late`, `motor speed` or `body speed` | `convert.py --speed 0.7`. In a jump, give hands and feet more room in training instead, as for the backflip |
+| The highest foot is lower than in the video. It is measured at the ankle, so a kick at the height of my head should reach about 1.3 m | It was too fast for the camera. Film it in brighter light, or kick slower |
+| Anything else | The recording may be wrong there. At the start or the end, cut it off |
+
+## `train.py` and `bench.py`
+
+50 times a second, the policy, a small neural network, says where every joint should go. That is one step. The robot
+earns points for being close to the motion, and loses some for jerky commands, for joints at their limits and for
+hitting itself. After every iteration, the policy is changed a little towards what earned more.
+
+| | PPO, the default | `--trainer supermimic` |
+| --- | --- | --- |
+| Learns from | what the robots try out | its own predictions of what they would do |
+| Robots | 4,096 | 2,048 |
+| Iterations | 30,000 | 40,000 |
+| Steps per robot in an iteration | 24 | 1 |
+| Checkpoint every | 500 iterations | 1,000 iterations |
+| GIFs after | 0, 500, 1,000, 2,000, 4,000... 64,000, and at the end | 0, 1,000, 2,000, 4,000... 64,000, and at the end |
+| Disk space per run | 0.4 GB | 5 GB |
+| Why | Isaac Lab's own numbers | Isaac Lab's 4,096 robots and batches of 4,096 ran out of memory on [someone else's RTX 5080](https://github.com/rzc156/supermimic-rtx5080), so both are 2,048. That run was at its best after 40,000 iterations. `presets=state_obs`, because Isaac Lab demands it |
+
+| Rule | Why |
+| --- | --- |
+| Ctrl+C loses the iterations since the last checkpoint | Isaac Lab only saves there |
+| After an error, training goes on from the last checkpoint. It gives up if there is no new one since the last start | One error shouldn't end the night |
+| If a robot falls so badly that its simulation breaks, its try ends, and that step earns no points. Only with PPO, because SuperMimic refuses these rules | Isaac Lab would end the whole training. It is rare, 17 of 42,295 tries in a test, but a night has millions |
+| `--start-from` goes on counting where the other run stopped, but learns at full speed again | The motion is new |
+| Training and the score use the same random numbers every time, seed 42 | To see if an idea is better or was only lucky, train both runs again with `agent.seed=7`, under other names |
+| `bench.py` tries 2,048, 4,096, 8,192 and 16,384 robots, or those after `--robots`. It trains for 60 iterations and measures the last 30. All rows are for the same amount of practice: 8,192 robots get as much in 15,000 iterations as 4,096 in 30,000 | If two rows are close, take fewer robots. PPO then changes the policy more often |
+
+## The score
+
+1,000 tries at the whole motion, with the run's last checkpoint, even if an earlier one was better.
+
+Every run gets the same test, even if these were changed for its training: Isaac Lab's own rules, sensor noise, starting
+positions, and random weight and grip. All other settings stay, because the policy may need them. So a run with a
+changed robot or changed physics, like `env.sim.gravity`, can't be compared with the rest.
+
+| Result | The robot |
+| --- | --- |
+| finished | got to the end and broke no rule |
+| finished roughly | got to the end, but a hand or foot was more than 25 cm too high or too low on the way |
+| body too high or too low | was more than 25 cm off |
+| tilted differently than the motion | fell, or leaned by 78° when the motion stands upright |
+| fell so badly that its simulation broke | had a position or speed that was no longer a number |
+
+Training also ends a try when a hand or foot is off. In a fast kick that happens as soon as the robot is a moment late,
+so the score doesn't.
+
+`compare.py` puts the run with the most finished tries on top. Finished roughly decides a tie, so if no run finishes,
+look at how high the foot gets before believing the order. The hours are the training up to the scored checkpoint,
+without the run that it started from.
+
+**Shoves.** Training shoves the robot every 10 to 15 seconds to make it robust. A try there lasts 10 at most, so when
+Isaac Lab's own evaluation scores first tries, none of them get shoved. `score.py` shoves every robot once, at a random
+moment and as hard as in training: by up to 0.5 m/s in x and in y.
+
+**Finished doesn't mean it kicked, turned or bowed.** The rules only look at heights and at tilt. A robot that never
+spins in the spin kick can finish, and so can one that skips a bow. One that only stands still during the whole spin
+kick finishes roughly. So look at the GIF, and at these averages over the tries that got to the end:
+
+| | In `score.json` | What it is |
+| --- | --- | --- |
+| foot | `kick_height_m` | How high the ankle gets, of the foot that goes highest in the motion |
+| pose | `body_error_cm` | How far off the pose is |
+| place | `place_error_cm` | How far the robot is from its place |
+| angle | `worst_angle_deg`, `worst_angle_at_s` | How far it is turned or tilted away at the worst moment, and when. A robot that skips a bow of 45° gets 44°. The trained jump gets 29°, when its fastest turn begins |
+
+The last line, like "Most go wrong between 2.0 and 2.5 s", counts every try that didn't finish, also those that finished
+roughly. What counts is the first moment a hand or foot was off, or else the end of the try.
+
+## The GIFs
+
+A checkpoint gets one calm try: it starts exactly on the motion, without shoves and sensor noise, and with a robot of
+normal weight and average grip. So a good GIF doesn't mean a good score.
+
+The label says when a hand or foot was off, and when the try failed by the rules of the score. The robot then carries
+on, to show what happens next. The tiles are 1 m wide.
+
+The processor plays these tries, so the graphics card can go on training. A GIF is 480 pixels wide. Side by side, each
+try gets 256, with four in a row. `render.py` has options for the size and the angle.
