@@ -26,19 +26,20 @@ LONGEST_JUMP = (8 * HIGHEST_JUMP / GRAVITY) ** 0.5  # 0.54 seconds in the air
 
 
 def cut(motion, start, end):
-    first, last = round(start * motion.fps), None if end is None else round(end * motion.fps) + 1
-    qpos = motion.qpos[max(first, 0) : last]
-    if first < 0 or len(qpos) < 2:
+    first = round(start * motion.fps)
+    last = len(motion.qpos) if end is None else min(round(end * motion.fps) + 1, len(motion.qpos))
+    if not 0 <= first < last - 1:
         raise SystemExit(f"--start and --end leave nothing: the clip is {motion.seconds:.1f} s long")
-    return Motion(motion.fps, qpos)
+    return Motion(motion.fps, motion.qpos[first:last])
 
 
 def retime(qpos, when):
     """Move every frame to a new second, and bring the motion to 30 frames per second."""
     qpos = qpos.copy()
-    # q and -q are the same direction, but on the way from one to the other the robot would spin
-    flips = np.sum(qpos[1:, 3:7] * qpos[:-1, 3:7], axis=1) < 0
-    qpos[1:, 3:7] *= np.cumprod(np.where(flips, -1, 1))[:, None]
+    for frame in range(1, len(qpos)):
+        # q and -q are the same direction, but on the way from one to the other the robot would spin
+        if qpos[frame, 3:7] @ qpos[frame - 1, 3:7] < 0:
+            qpos[frame, 3:7] *= -1
     now = np.arange(0, when[-1] + 1e-9, 1 / FPS)
     qpos = np.stack([np.interp(now, when, column) for column in qpos.T], axis=1)
     qpos[:, 3:7] /= np.linalg.norm(qpos[:, 3:7], axis=1, keepdims=True)
@@ -65,8 +66,10 @@ def other_jumps(motion, jumps):
     height = foot_height(motion)
     for first, last in jumps:
         height[max(first - 6, 0) : last + 7] = 0  # 0.2 s around it, because a recording rises too early and lands late
+    # where the feet get higher than 3 cm and where they come back, in pairs
     edges = np.flatnonzero(np.diff(height > 0.03, prepend=False, append=False)).reshape(-1, 2)
-    return [(max(up - 1, 0), down) for up, down in edges if height[up:down].max() >= 0.1]
+    last = len(height) - 1
+    return [(max(up - 1, 0), min(down, last)) for up, down in edges if height[up:down].max() >= 0.1]
 
 
 def with_real_jumps(motion, jumps):
@@ -78,6 +81,7 @@ def with_real_jumps(motion, jumps):
         steps[first:last] = min(1 / FPS, LONGEST_JUMP / (last - first))
     when = np.append(0, np.cumsum(steps))
     for first, last in jumps:
+        # a straight line from take-off to landing, plus the arc of a throw, g/2 * t * (T - t)
         air = when[first : last + 1] - when[first]
         line = np.linspace(wanted[first], wanted[last], len(air))
         wanted[first : last + 1] = line + GRAVITY / 2 * air * (air[-1] - air)
@@ -118,7 +122,8 @@ def main():
     jumps = in_frames(args.jumps or [], args.start, args.speed, len(motion.qpos))
     for first, last in other_jumps(motion, jumps):
         up, down = args.start + first / FPS * args.speed, args.start + last / FPS * args.speed
-        print(f"Both feet are also in the air at {up:.2f}-{down:.2f} s. If it's a jump, look up its times in the video")
+        advice = "If it's a jump, look up its times in the video and add them to --jumps"
+        print(f"Both feet are in the air at {up:.2f}-{down:.2f} s. {advice}")
     if args.jumps is not None:
         motion = with_real_jumps(motion, jumps)
     save(motion, args.csv)

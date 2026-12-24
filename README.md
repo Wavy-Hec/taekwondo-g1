@@ -21,14 +21,19 @@ Needs an NVIDIA graphics card, driver 595.58.03 or newer, Ubuntu 22.04 or newer,
 10 GB of disk space. I use an RTX 5080.
 
 ```bash
-git clone https://github.com/Wavy-Hec/taekwondo-g1 ~/taekwondo-g1 && bash ~/taekwondo-g1/setup.sh
+git clone https://github.com/Wavy-Hec/taekwondo-g1 ~/taekwondo-g1
 ```
 
-This installs Isaac Lab in `~/isaaclab-g1`, at the exact version I use. At the end it draws a jump that comes already
-trained, in `results/jump`, and scores it. Nearly all of its 1,000 tries should finish.
+```bash
+cd ~/taekwondo-g1 && bash setup.sh
+```
 
-Everything below runs from `~/taekwondo-g1`. Find out how many robots the card should train at once. The row with the
-fewest hours gets there first, and ends with the options for `train.py`:
+This installs Isaac Lab in `~/isaaclab-g1`, at the exact version I use. If it stops, it says what is missing. Fix that
+and run it again. At the end it draws a jump that comes already trained, in `results/jump`, and scores it. Nearly all of
+its 1,000 tries should finish.
+
+Everything below runs from `~/taekwondo-g1`. Find out how many robots the card should train at once. Take the row with
+the fewest hours. It ends with the options for `train.py`:
 
 ```bash
 uv run bench.py
@@ -36,7 +41,8 @@ uv run bench.py
 
 ## Step 1: the spin kick that comes with Isaac Lab
 
-The clip is two jumping spin kicks in a row. The foot reaches 1.40 m, and the G1 is 1.32 m tall.
+The clip is two jumping spin kicks in a row. The foot reaches 1.40 m, and the G1 is 1.32 m tall. Train on it, with the
+options from `bench.py` here and in the next steps:
 
 ```bash
 uv run train.py g1_spinkick.npz --name spinkick --robots 4096 --iterations 30000
@@ -62,12 +68,14 @@ uv run --directory ~/isaaclab-g1 tensorboard --logdir logs/rsl_rl
 ## Step 2: my own moves
 
 Set up two tools once. [GVHMR](https://github.com/ryanrudes/gvhmr) gets the body motion out of a video. This fork
-installs on RTX 50 cards, and the original would play a 60 fps video at half speed. It asks for free
-[SMPL-X](https://smpl-x.is.tue.mpg.de/) and [SMPL](https://smpl.is.tue.mpg.de/) accounts:
+installs on RTX 50 cards, and the original would play a 60 fps video at half speed. It reads the camera's lens from the
+video with exiftool. mpv is for finding the moments of a jump:
 
 ```bash
 sudo apt install libimage-exiftool-perl mpv
 ```
+
+GVHMR asks for free [SMPL-X](https://smpl-x.is.tue.mpg.de/) and [SMPL](https://smpl.is.tue.mpg.de/) accounts:
 
 ```bash
 git clone https://github.com/ryanrudes/gvhmr ~/gvhmr && cd ~/gvhmr && scripts/install.sh --cuda cu128 -y && bin/gvhmr auth smpl
@@ -141,8 +149,8 @@ uv run train.py backflip.csv env.terminations.ee_body_pos.params.threshold=0.5
 
 The file says 50 frames per second, but it was recorded at 30, so `--speed 0.6` is the real speed. The jump is from 1.20
 to 1.70 s in [the video](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot/resolve/ff09f3795dc99bef73b21413b03fa8470917a22c/kungfu_gvhmr_video_demo/collection_gvhmr/jump/278/278.mp4), and at 0.6 times that in the file.
-`check.py` says that a foot is too fast, and a flip can't be slower. So the last setting lets hands and feet be 50 cm
-too high or too low before a try ends, instead of 25.
+`check.py` marks `0.04 s late`: the feet are too fast, and a flip can't be slower. So the last setting lets hands and
+feet be 50 cm too high or too low before a try ends, instead of 25.
 
 ## Trying ideas
 
@@ -179,7 +187,7 @@ uv run convert.py g1_spinkick.npz spinkick-real.csv --jumps 2.07-2.87 4.67-5.47
 
 ## The scripts
 
-Every limit and default in them is in [docs/rules.md](docs/rules.md), with the reason for it.
+Every limit and default that changes a result is in [docs/rules.md](docs/rules.md), with the reason for it.
 
 | File | What it does |
 | --- | --- |

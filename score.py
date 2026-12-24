@@ -101,8 +101,8 @@ def summarize(tries):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_policy_args(parser)
-    parser.add_argument("--tries", type=int, default=1000, help="%(default)s")
-    parser.add_argument("--seed", type=int, default=42, help="%(default)s")
+    parser.add_argument("--tries", type=int, default=1000, help="how many (%(default)s)")
+    parser.add_argument("--seed", type=int, default=42, help="for the random numbers (%(default)s)")
     parser.add_argument("--save", type=Path, help="also write the score to this .json file")
     add_launcher_args(parser)
     args, settings = parse(parser)

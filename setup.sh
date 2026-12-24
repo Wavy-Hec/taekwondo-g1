@@ -44,7 +44,7 @@ git init --quiet "$isaaclab"
 cd "$isaaclab"
 if [ "$(git rev-parse --verify --quiet HEAD)" != "$commit" ]; then
     git fetch --depth 1 https://github.com/isaac-sim/IsaacLab "$commit" # without its history
-    git checkout --quiet "$commit"
+    GIT_LFS_SKIP_SMUDGE=1 git checkout --quiet "$commit" # only its tests and docs need Git LFS
 fi
 uv sync --extra rsl-rl --extra video
 
@@ -57,7 +57,7 @@ say "Drawing the jump that comes already trained"
 cd "$isaaclab"
 jump="$here/results/jump/pretrained.npz"
 CUDA_VISIBLE_DEVICES="" uv run python "$here/replay.py" --checkpoint pretrained --device cpu --save "$jump"
-uv run "$here/render.py" "$jump"
+uv run --directory "$here" render.py "$jump"
 
 say "Scoring the same jump. The first time takes a few minutes"
 uv run python "$here/score.py" --checkpoint pretrained

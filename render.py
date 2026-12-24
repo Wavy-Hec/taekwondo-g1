@@ -44,7 +44,7 @@ SCENE = f"""
     <model name="g1" file="{MODEL_FILE}"/>
     <texture type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="64" height="64"/>
     <texture name="tiles" type="2d" builtin="checker" rgb1="1 1 1" rgb2="0.94 0.94 0.94" width="512" height="512"/>
-    <material name="tiles" texture="tiles" texuniform="true" texrepeat="0.5 0.5"/>
+    <material name="tiles" texture="tiles" texuniform="true"/>
   </asset>
   <worldbody>
     <light type="directional" pos="0 0 4" dir="0 0 -1" diffuse="0.4 0.4 0.4"/>
@@ -158,7 +158,7 @@ def main():
     parser.add_argument("motions", nargs="+", type=Path, help=".npz files from replay.py, or any motion")
     parser.add_argument("--together", type=Path, metavar="GIF", help="put them side by side in this one GIF")
     parser.add_argument("--size", type=int, help="pixels per picture (480, or 256 with --together)")
-    parser.add_argument("--angle", type=float, default=40, help="0 is the front, 90 a side (%(default)s)")
+    parser.add_argument("--angle", type=float, default=40, help="0 is the front, 90 its left side (%(default)s)")
     args = parser.parse_args()
 
     clips = [Clip(path) for path in args.motions]

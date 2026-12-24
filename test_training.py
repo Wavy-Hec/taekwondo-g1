@@ -175,16 +175,19 @@ def test_training_goes_on_after_an_error(run_train, capsys):
 
 
 def test_an_error_that_keeps_coming(run_train):
-    with pytest.raises(SystemExit, match="no new checkpoint"):
-        run_train("kick.csv", ([], 1))
-    run_train("kick.csv", ([0, 29_999], 0))  # it never got anywhere, so its name is still free
+    with pytest.raises(SystemExit, match="correct the command and start it again"):
+        run_train("kick.csv agent.sed=7", ([], 1))
+    with pytest.raises(SystemExit, match="To try again: --resume kick"):
+        run_train("kick.csv agent.seed=7", ([0], 1), ([], 1))
 
 
 def test_a_failed_gif_does_not_stop_the_training(run_train, capsys):
     commands = run_train("kick.csv", ([0, 500, 29_999], 0), broken="replay.py")
     assert checkpoints(commands, "replay.py") == [0, 500, 0, 500, 29_999]  # once more at the end
     assert checkpoints(commands, "score.py") == [29_999]
-    assert "That failed" in capsys.readouterr().out
+    assert "  model_500.gif     didn't work. The end of " in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="already has results"):  # also without a GIF
+        run_train("kick.csv")
 
 
 def test_ctrl_c_and_resume(run_train, capsys):
@@ -220,6 +223,13 @@ def test_start_from(run_train, source):
     assert "--no-resume_optimizer_state" not in training
 
 
+def test_gifs_after_starting_from_an_odd_iteration(run_train):
+    run_train("spinkick.npz --trainer supermimic", ([0, 5499], KeyboardInterrupt))
+    saved = [*range(6000, 25_500, 1000), 25_499]
+    _, *rest = run_train("kick.csv --trainer supermimic --start-from spinkick --iterations 20000", (saved, 0))
+    assert checkpoints(rest, "replay.py") == [6000, 7000, 9000, 13_000, 21_000, 25_499]
+
+
 def test_start_from_the_ready_made_jump(run_train):
     saved = [*range(25_500, 55_000, 500), 55_000]
     training, *rest = run_train("kick.csv --start-from pretrained", (saved, 0))
@@ -234,7 +244,7 @@ def test_start_from_the_ready_made_jump(run_train):
         ("punch.csv", "punch.csv doesn't exist"),
         ("kick.csv --name new --start-from model_5.pt", "model_5.pt doesn't exist"),
         ("kick.csv --name new --trainer supermimic --start-from kick", "trained with ppo"),
-        ("--resume punch", "no run called punch"),
+        ("--resume punch", "no run called punch. There are: kick"),
         ("--resume kick --robots 1024", "2"),  # the exit code for wrong options
         ("--resume kick agent.seed=7", "2"),
         ("kick.csv --name new --num_envs 1024", "2"),
@@ -353,6 +363,8 @@ def test_compare(monkeypatch, capsys):
     save_score("best", 985, start_from="jump", first=25_001)
     save_score("other", 500, motion="punch.csv")
     runs.Run("unscored", "kick.csv", "ppo", 4096, 30_000, "cuda:0", []).save()
+    (runs.RESULTS / "jump").mkdir()
+    (runs.RESULTS / "jump/score.json").write_text(json.dumps(SCORE))  # not from train.py
     compare.main()
     assert capsys.readouterr().out == TABLE
 

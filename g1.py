@@ -38,6 +38,8 @@ def load_motion(path, prefix=""):
     path = Path(path)
     if path.suffix == ".pkl":
         data = pickle.loads(path.read_bytes())
+        if data["dof_pos"].shape[1] != len(JOINTS):
+            raise SystemExit(f"{path} is for a robot with other joints. GMR needs --robot unitree_g1")
         quat = data["root_rot"][:, [3, 0, 1, 2]]
         return Motion(data["fps"], first_twice(np.hstack([data["root_pos"], quat, data["dof_pos"]])))
     if path.suffix == ".csv":
@@ -60,7 +62,7 @@ def load_motion(path, prefix=""):
 
 
 def first_twice(qpos):
-    """GMR leaves out a video's first picture. With the second one twice, the motion's time is the video's again."""
+    """GMR leaves out a video's first picture, so all times would be a frame early. Its first frame twice fixes that."""
     return np.vstack([qpos[:1], qpos])
 
 

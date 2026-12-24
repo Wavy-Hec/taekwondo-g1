@@ -21,16 +21,18 @@ class Trainer(NamedTuple):
     robots: int
     iterations: int
     steps: int  # that every robot takes in one iteration
+    save_every: int  # iterations
 
 
 TRAINERS = {  # docs/rules.md says why these numbers
-    "ppo": Trainer("rsl_rl_cfg_entry_point", ["agent.save_interval=500"], robots=4096, iterations=30_000, steps=24),
+    "ppo": Trainer("rsl_rl_cfg_entry_point", [], robots=4096, iterations=30_000, steps=24, save_every=500),
     "supermimic": Trainer(
         "rsl_rl_supermimic_cfg_entry_point",
-        ["agent.save_interval=1000", "presets=state_obs", "agent.algorithm.policy_batch_size=2048"],
+        ["presets=state_obs", "agent.algorithm.policy_batch_size=2048"],
         robots=2048,
         iterations=40_000,
         steps=1,
+        save_every=1000,
     ),
 }
 
@@ -87,7 +89,8 @@ class Run:
     def load(cls, name):
         file = RESULTS / name / "run.json"
         if not file.exists():
-            raise SystemExit(f"There is no run called {name}")
+            names = sorted(file.parent.name for file in RESULTS.glob("*/run.json"))
+            raise SystemExit(f"There is no run called {name}. There are: {', '.join(names) or 'none yet'}")
         return cls(name, **json.loads(file.read_text()))
 
     def save(self):
@@ -116,7 +119,8 @@ class Run:
         return checkpoints[-1]
 
     def milestones(self):
-        start = self.first // 500 * 500  # Isaac Lab saves at round numbers
+        every = TRAINERS[self.trainer].save_every
+        start = self.first // every * every  # Isaac Lab saves at round numbers
         return [checkpoint for checkpoint in self.checkpoints() if number(checkpoint) - start in MILESTONES]
 
     def iterations_left(self):
@@ -134,7 +138,7 @@ class Run:
             command += ["--checkpoint", done[-1]]
         elif self.start_from:  # keep what the policy knows, but learn at full speed again
             command += ["--checkpoint", self.start_from, "--no-resume_optimizer_state"]
-        command += ["--agent", trainer.agent, *trainer.settings]
+        command += ["--agent", trainer.agent, *trainer.settings, f"agent.save_interval={trainer.save_every}"]
         command += [f"env.commands.motion.motion_file={HERE / self.motion}"]
         if self.motion.endswith(".csv"):
             command += ["env.commands.motion.csv.header=true"]  # match the joints by name

@@ -5,9 +5,9 @@
 
     uv run compare.py
 
-The run on top finished the most tries. If two finished as many, the one that
-finished more of them roughly wins. The other columns are averages over all
-tries that got to the end, and docs/rules.md says what they mean.
+The run on top finished the most tries. Tries that finished roughly decide a tie.
+foot, pose, place and angle are averages over all tries that got to the end, and
+docs/rules.md says what they mean. hours is how long the run trained.
 """
 
 import argparse
@@ -21,8 +21,8 @@ import runs
 def scored_runs():
     """All runs with a score, the best one first."""
     scored = []
-    for file in runs.RESULTS.glob("*/score.json"):
-        run = runs.Run.load(file.parent.name)
+    names = [file.parent.name for file in runs.RESULTS.glob("*/run.json") if file.with_name("score.json").exists()]
+    for run in map(runs.Run.load, names):
         if "finished_roughly" in run.score:
             scored.append(run)
         else:

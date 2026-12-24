@@ -64,6 +64,12 @@ def test_other_files_are_refused(tmp_path, file, reason):
         load_motion(tmp_path / file)
 
 
+def test_another_robot_is_refused(tmp_path):
+    (tmp_path / "kick.pkl").write_bytes(pickle.dumps({"fps": 30, "dof_pos": np.zeros((60, 43))}))
+    with pytest.raises(SystemExit, match="other joints"):
+        load_motion(tmp_path / "kick.pkl")
+
+
 @pytest.mark.parametrize("file", ["kick.pkl", "278.npz"])
 def test_gmr_files_keep_the_time_of_the_video(tmp_path, file):
     motion = standing()
@@ -145,6 +151,7 @@ def test_a_long_jump_gets_shorter(run_convert, capsys):
         ("--jumps 0.1-0.5 --start 0.3", "not in the clip, or overlaps"),
         ("--start 5", "leave nothing"),
         ("--start -1", "leave nothing"),
+        ("--end -1", "leave nothing"),
         ("--speed 0", "2"),  # the exit code for wrong options
     ],
 )
@@ -156,8 +163,11 @@ def test_impossible_options_are_refused(run_convert, options, reason):
 def test_a_forgotten_jump_is_named(run_convert, capsys):
     motion = standing(90)
     motion.qpos[55:66, 2] += 0.3
+    motion.qpos[80:, 2] += 0.3
     run_convert(motion, "--start 0.2 --speed 0.8 --jumps 0.5-0.8")
-    assert "also in the air at 1.80-2.20 s" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "in the air at 1.80-2.20 s" in printed
+    assert "in the air at 2.63-2.95 s" in printed  # up to the last frame, not further
 
 
 @pytest.fixture
@@ -222,6 +232,12 @@ def test_the_table_of_checks(run_check):
     assert run_check(motion) == (1, CHECKS.splitlines())
 
 
+def test_a_missing_number_does_not_pass(run_check):
+    motion = standing()
+    motion.qpos[30, KNEE] = np.nan
+    assert run_check(motion)[0] == 1
+
+
 def test_top_speeds():
     assert Counter(map(check.top_speed, JOINTS)) == {20: 4, 32: 5, 22: 4, 37: 16}
 
@@ -276,6 +292,16 @@ def test_the_robot_has_a_shadow_everywhere():
         pictures.append(np.asarray(scene.picture(motion.qpos[0], motion.qpos[0], show_blue=False), dtype=float))
     different = np.abs(pictures[0] - pictures[1]).max(axis=2) > 20
     assert different.sum() < 200  # it's 480 without the shadow
+
+
+def test_a_tile_is_1_m_wide():
+    scene, corners = render.Scene(size=48), []
+    for forward in (0, 1, 2):
+        motion = standing(1)
+        motion.qpos[:, 0] += forward
+        scene.aim(motion, angle=0)
+        corners.append(np.asarray(scene.picture(motion.qpos[0], motion.qpos[0], show_blue=False))[-1, 0, 0])
+    assert corners[0] == corners[2] != corners[1]
 
 
 def test_gifs_play_at_the_right_speed_side_by_side(tmp_path, monkeypatch):

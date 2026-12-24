@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Train the G1 on a motion: a whole night's work in one command.
+"""Train the G1 on a motion.
 
     uv run train.py g1_spinkick.npz --name spinkick
     uv run train.py kick.csv --robots 8192 --iterations 15000  # from bench.py
@@ -56,24 +56,26 @@ def say(text, end="\n"):
     print(f"  {text:<74}", end=end, flush=True)
 
 
-def call(command, cwd, log):
-    """Run a command with its output in the log. Returns whether it worked."""
+def call(result, command, cwd, log):
+    """Run the command that makes this result, with its output in the log. Returns whether it worked."""
     with open(log, "a") as file:
         print("$", shlex.join(command), file=file, flush=True)
         failed = subprocess.run(command, cwd=cwd, stdout=file, stderr=file).returncode
     if failed:
-        say(f"That failed. The end of {inside(log, HERE)} says why")
+        say(f"{result:<18}didn't work. The end of {inside(log, HERE)} says why")
     return not failed
 
 
 def draw(run, checkpoint):
     """Let a checkpoint try the motion once, and make a GIF of it, if there is none yet."""
     log, replay = run.results / "gifs.log", run.replay_file(checkpoint)
-    if replay.with_suffix(".gif").exists():
+    gif = replay.with_suffix(".gif")
+    if gif.exists():
         return
-    if call(run.replay_command(checkpoint), ISAACLAB, log) and call(render_command(replay), HERE, log):
-        result = re.findall("iterations, (.*)", log.read_text())[-1]  # from replay.py
-        say(f"{replay.stem + '.gif':<18}{result}")
+    played = call(gif.name, run.replay_command(checkpoint), ISAACLAB, log)
+    if played and call(gif.name, render_command(replay), HERE, log):
+        how_it_went = re.findall("iterations, (.*)", log.read_text())[-1]  # from replay.py
+        say(f"{gif.name:<18}{how_it_went}")
 
 
 def progress(log):
@@ -100,7 +102,7 @@ def train(run):
         with open(log, "w") as file:
             print("$", shlex.join(command), file=file, flush=True)
             isaac_lab = subprocess.Popen(command, cwd=ISAACLAB, stdout=file, stderr=file)
-        tried = 0
+        tried = 0  # or a GIF that didn't work would be tried again every 10 seconds
         try:
             while isaac_lab.poll() is None:
                 time.sleep(10)
@@ -115,7 +117,8 @@ def train(run):
         if isaac_lab.returncode:
             say(f"Isaac Lab stopped with an error. The end of {inside(log, HERE)} says why")
         if run.iterations_left() == left:
-            raise SystemExit(f"There is no new checkpoint to go on from. To try again: --resume {run.name}")
+            again = f"--resume {run.name}" if run.checkpoints() else "correct the command and start it again"
+            raise SystemExit(f"There is no new checkpoint to go on from. To try again: {again}")
 
 
 def finish(run):
@@ -124,9 +127,10 @@ def finish(run):
     for checkpoint in [*run.milestones(), last]:
         draw(run, checkpoint)
     replays = sorted(run.results.glob("model_*.npz"), key=number)
-    call(render_command(*replays, "--together", run.results / "progress.gif"), HERE, run.results / "gifs.log")
+    together = render_command(*replays, "--together", run.results / "progress.gif")
+    call("progress.gif", together, HERE, run.results / "gifs.log")
     say("Scoring 1,000 tries. This takes a few minutes")
-    if not call(run.score_command(last), ISAACLAB, run.results / "score.log"):
+    if not call("score.json", run.score_command(last), ISAACLAB, run.results / "score.log"):
         raise SystemExit(1)
     report(run.score)
     print(f"\nEverything is in {inside(run.results, HERE)}")
@@ -189,10 +193,11 @@ def main():
         return
     if not ISAACLAB.exists():
         raise SystemExit(f"Isaac Lab is not in {ISAACLAB}. setup.sh installs it")
-    has_gifs = any(run.results.glob("model_*.gif"))
-    if has_gifs and not args.resume:
+    gifs = list(run.results.glob("model_*.gif"))
+    checkpoints = Run.load(run.name).checkpoints() if (run.results / "run.json").exists() else []
+    if (gifs or checkpoints) and not args.resume:
         raise SystemExit(f"{run.name} already has results. Pick another --name, or --resume it")
-    if has_gifs and not run.checkpoints():
+    if gifs and not checkpoints:
         raise SystemExit(f"The checkpoints of {run.name} are not in {ISAACLAB} any more. Start a new run")
     train(run)
     finish(run)

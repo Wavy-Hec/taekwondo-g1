@@ -107,7 +107,7 @@ def main():
         print(f"  {mark:<6}{name:<22}{value:>6.1f} {limit:>6} {unit:<4}{second:>5.1f} s  {part}")
     if args.show:
         show(motion)
-    if any(value > limit for _, limit, _, value, *_ in checks):
+    if not all(value <= limit for _, limit, _, value, *_ in checks):
         raise SystemExit(1)
 
 
