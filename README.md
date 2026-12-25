@@ -211,3 +211,5 @@ The training task and the spin kick are from [Isaac Lab](https://github.com/isaa
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), made by Unitree Robotics. The motion comes from
 video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR). The backflip is from
 [KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0).
+
+The code here is under the [MIT License](LICENSE). The motions, the robot's model and the tools keep their own licenses.
