@@ -58,6 +58,7 @@ hitting itself. After every iteration, the policy is changed a little towards wh
 | Ctrl+C loses the iterations since the last checkpoint | Isaac Lab only saves there |
 | After an error, training goes on from the last checkpoint. It gives up if there is no new one since the last start | One error shouldn't end the night |
 | If a robot falls so badly that its simulation breaks, its try ends, and that step earns no points. Only with PPO, because SuperMimic refuses these rules | Isaac Lab would end the whole training. It is rare, 17 of 42,295 tries in a test, but a night has millions |
+| In training, a try also ends when the middle of the head is less than 20 cm above the floor. Only with PPO | Without this rule, the robot learned to flip over its head |
 | `--start-from` goes on counting where the other run stopped, but learns at full speed again | The motion is new |
 | Training and the score use the same random numbers every time, seed 42 | To see if an idea is better or was only lucky, train both runs again with `agent.seed=7`, under other names |
 | `bench.py` tries 2,048, 4,096, 8,192 and 16,384 robots, or those after `--robots`. It trains for 60 iterations and measures the last 30. All rows are for the same amount of practice: 8,192 robots get as much in 15,000 iterations as 4,096 in 30,000 | If two rows are close, take fewer robots. PPO then changes the policy more often |
@@ -76,6 +77,7 @@ changed robot or changed physics, like `env.sim.gravity`, can't be compared with
 | finished roughly | got to the end, but a hand or foot was more than 25 cm too high or too low on the way |
 | body too high or too low | was more than 25 cm off |
 | tilted differently than the motion | fell, or leaned by 78° when the motion stands upright |
+| its head touched the floor | had the middle of its head less than 11 cm above the floor. From there the head reaches 10 cm down |
 | fell so badly that its simulation broke | had a position or speed that was no longer a number |
 
 Training also ends a try when a hand or foot is off. In a fast kick that happens as soon as the robot is a moment late,
@@ -110,6 +112,9 @@ normal weight and average grip. So a good GIF doesn't mean a good score.
 
 The label says when a hand or foot was off, and when the try failed by the rules of the score. The robot then carries
 on, to show what happens next. The tiles are 1 m wide.
+
+`film.py` makes the ones at the top of the README. It shows the same calm try without the blue robot. Both feet have to be
+4 cm above the floor for slow motion.
 
 The processor plays these tries, so the graphics card can go on training. A GIF is 480 pixels wide. Side by side, each
 try gets 256, with four in a row. `render.py` has options for the size and the angle.

@@ -2,7 +2,9 @@
 
 import gymnasium as gym
 import isaaclab_tasks  # noqa: F401  (registers the tasks)
+import torch
 from isaaclab.managers import RewardTermCfg, TerminationTermCfg
+from isaaclab.utils.math import quat_apply
 from isaaclab_newton.envs.mdp import solver_fault, zero_reward_on_solver_fault
 from isaaclab_rl.entrypoints.backends.runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner
 from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
@@ -11,12 +13,20 @@ from isaaclab_tasks.utils import resolve_task_config
 
 from runs import TASK, TRAINERS
 
-# The rules that end a try too early. The first two are Isaac Lab's own for this task, the last one is added below
+# The rules that end a try too early. The first two are Isaac Lab's own for this task, the others are added below
 FAILURES = {
     "anchor_pos": "body too high or too low",
     "anchor_ori": "tilted differently than the motion",
+    "head": "its head touched the floor",
+    "hands": "a hand went through the floor",
     "solver_fault": "fell so badly that its simulation broke",
 }
+# Parts that must stay above the floor: the links they are on, and the point on each link, in m. The hands of Isaac Lab's
+# robot aren't solid, so nothing else would stop them.
+HEAD = (["torso_link"], (0.01, 0.0, 0.38))  # its middle. From there it reaches 10 cm up and down
+HANDS = (["left_wrist_yaw_link", "right_wrist_yaw_link"], (0.17, 0.0, 0.0))  # the fingertips
+LOWEST = {"head": (HEAD, 0.11), "hands": (HANDS, -0.05)}  # m above the floor, for the test
+LOWEST_IN_TRAINING = {"head": (HEAD, 0.2), "hands": (HANDS, 0.0)}  # stricter, so the robot learns to keep clear
 LIMBS = "ee_body_pos"  # a hand or foot too high or too low. That ends a try in training, but not here
 # Settings that would make the test easier or harder, so it leaves them out and is the same for every run
 TRAINING_ONLY = (
@@ -29,12 +39,30 @@ TRAINING_ONLY = (
 )
 
 
+def below(task, part, height):
+    """Which robots have this part less than this many meters above the floor."""
+    command, (links, point) = task.command_manager.get_term("motion"), part
+    numbers = [command.cfg.body_names.index(link) for link in links]
+    turned = command.robot_body_quat_w[:, numbers]
+    point = torch.tensor(point, device=task.device).expand(*turned.shape[:2], 3)
+    heights = command.robot_body_pos_w[:, numbers, 2] + quat_apply(turned, point)[..., 2]
+    return (heights < height).any(dim=1)
+
+
+def add_floor_rules(env_cfg, lowest, **options):
+    for name, (part, height) in lowest.items():
+        rule = TerminationTermCfg(func=below, params={"part": part, "height": height}, **options)
+        setattr(env_cfg.terminations, name, rule)
+
+
 def protected_task():
     """The task for training. If a robot's simulation breaks, its try ends, and that step earns nothing.
 
     Isaac Lab has these two rules but doesn't use them here. Without them, one broken robot ends the whole training.
+    A try also ends if the head or a hand gets too low. Without that, the robot learns to flip over its head.
     """
     env_cfg = G1MotionTrackingEnvCfg()
+    add_floor_rules(env_cfg, LOWEST_IN_TRAINING)
     env_cfg.terminations.solver_fault = TerminationTermCfg(func=solver_fault)
     env_cfg.rewards.solver_fault = RewardTermCfg(func=zero_reward_on_solver_fault, weight=1.0)
     return env_cfg
@@ -58,6 +86,7 @@ def make_config(args, robots, settings):
     kept = [setting for setting in settings if not setting.startswith(TRAINING_ONLY) and ".noise" not in setting]
     env_cfg, agent_cfg = resolve_task_config(TASK, trainer.agent, overrides=[*trainer.settings, *kept])
     # SuperMimic refuses rules it doesn't know, unless they are called a time_out
+    add_floor_rules(env_cfg, LOWEST, time_out=True)
     env_cfg.terminations.solver_fault = TerminationTermCfg(func=solver_fault, time_out=True)
     command = env_cfg.commands.motion
     command.sampling_mode = "start"

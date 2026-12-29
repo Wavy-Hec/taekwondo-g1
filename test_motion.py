@@ -15,6 +15,7 @@ from PIL import Image, ImageSequence
 import render  # before the others, because it tells MuJoCo how to draw
 import check
 import convert
+import film
 from g1 import COLUMNS, JOINTS, MODEL, Motion, foot_height, load_motion, play
 
 STAND = MODEL.key("stand").qpos
@@ -315,6 +316,22 @@ def test_gifs_play_at_the_right_speed_side_by_side(tmp_path, monkeypatch):
         assert gif.size == (2 * 256 + render.GAP, 256)
         lengths = [picture.info["duration"] for picture in ImageSequence.Iterator(gif)]
     assert sum(lengths) == 3 * 40 + render.LAST_PICTURE
+
+
+def test_only_the_jump_is_in_slow_motion():
+    motion = standing(31)  # 1 s
+    motion.qpos[12:19, 2] += 0.2  # in the air from 0.4 to 0.6 s
+    times = film.moments(motion)
+    slow = [second for second, in_the_air in times if in_the_air]
+    assert 0.38 < min(slow) and max(slow) < 0.62
+    assert len(slow) == pytest.approx(film.SLOW * 0.2 * film.FPS, abs=3)
+    assert times[0] == (0, False) and times[-1] == (1, False)
+
+
+def test_a_pose_between_two_frames():
+    motion = Motion(30, standing(2).qpos.astype(np.float32))  # as in the files from replay.py
+    motion.qpos[1, KNEE] += 0.2
+    assert film.pose_at(MODEL, motion, 0.25 / 30)[KNEE] == pytest.approx(STAND[KNEE] + 0.05, abs=1e-6)
 
 
 if __name__ == "__main__":

@@ -4,16 +4,44 @@ Teaching a Unitree G1 humanoid my own taekwondo routine, in simulation.
 
 <img src="docs/spinkick.gif" width="49%" alt="A G1 does two jumping spin kicks in a row"> <img src="docs/backflip.gif" width="49%" alt="A G1 does a backflip from standing">
 
-*Two of the motions it has to learn. These are recordings, not results. The tiles are 1 m wide.*
+*Left: the trained robot, in simulation. Its jumps play at a third of the speed, and the orange line is the path of its
+foot. Right: the backflip it is learning now, as recorded. The tiles are 1 m wide.*
 
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status: just started.** The scripts work, but I haven't trained anything yet.
+**Status:** it has learned the spin kick from a ready-made recording. The backflip is in training, and my own moves come
+after that.
 
 ## The routine
 
 Bow, front kick, jumping spin kick, bow. A backflip at the end if it works.
+
+## Results
+
+| Motion | Trained for | Finished | Foot |
+| --- | --- | --- | --- |
+| Two jumping spin kicks | 1.1 hours | 1,000 of 1,000 tries | 1.41 m high, and the G1 is 1.32 m tall |
+| Backflip | still training | | |
+
+This is on an RTX 5080, with 8,192 robots at once. In every try the robot gets a shove at a random moment, and its weight,
+its grip and the noise of its sensors are random too. [What counts as finished](docs/rules.md#the-score).
+
+**A robot can only learn what is possible.** At first it fell in all 1,000 tries, always at a jump. In the recording, the
+body floats: it is in the air for 0.8 s, but rises only 16 cm. Gravity would bring it down in less than half that time. So
+`convert.py` gave the jumps real gravity, and they became 0.54 s long and 36 cm high. I tried that and one other idea,
+each for 2,000 iterations or 18 minutes:
+
+| Spin kick | Finished, out of 1,000 |
+| --- | --- |
+| As recorded | 0 |
+| Practice the two seconds before a mistake too | 0 |
+| Real jumps | 991 |
+| Both | 1,000 |
+
+**A score only sees what it looks for.** The first backflip landed in 995 of 1,000 tries. Then I measured how close its
+head came to the floor, and it touched it nearly every time. So now a try ends when that happens, and in training
+already when the head is less than 10 cm above the floor.
 
 ## Setup
 
@@ -41,17 +69,21 @@ uv run bench.py
 
 ## Step 1: the spin kick that comes with Isaac Lab
 
-The clip is two jumping spin kicks in a row. The foot reaches 1.40 m, and the G1 is 1.32 m tall. Train on it, with the
-options from `bench.py` here and in the next steps:
+The clip is two jumping spin kicks in a row. Give its jumps real gravity, and then train on it, with the options from
+`bench.py` here and in the next steps:
 
 ```bash
-uv run train.py g1_spinkick.npz --name spinkick --robots 4096 --iterations 30000
+uv run convert.py g1_spinkick.npz spinkick.csv --jumps 2.07-2.87 4.67-5.47
 ```
 
-This runs for hours, so turn off automatic suspend first. GIFs of what the robot can do so far appear in
-`results/spinkick`. The grey robot is the policy, and the blue one is the motion it follows. In this clip the blue one
-floats in its jumps, so the grey one lands first. At the end come a GIF with all of them side by side, and
-[the score](docs/rules.md#the-score).
+```bash
+uv run train.py spinkick.csv --robots 8192 --iterations 15000 env.commands.motion.adaptive_kernel_size=3
+```
+
+This runs for 2.2 hours on an RTX 5080, so turn off automatic suspend first. GIFs of what the robot can do so far appear
+in `results/spinkick`. The grey robot is the policy, and the blue one is the motion it follows. At the end come a GIF
+with all of them side by side, and [the score](docs/rules.md#the-score). I stopped mine with Ctrl+C after half of it,
+because it finished every try.
 
 Ctrl+C stops the training and goes straight to the end. To carry on later:
 
@@ -144,7 +176,7 @@ uv run convert.py backflip.npz backflip.csv --end 1.3 --speed 0.6 --jumps 0.72-1
 ```
 
 ```bash
-uv run train.py backflip.csv env.terminations.ee_body_pos.params.threshold=0.5
+uv run train.py backflip.csv --robots 8192 --iterations 15000 env.terminations.ee_body_pos.params.threshold=0.5 env.commands.motion.adaptive_kernel_size=3
 ```
 
 The file says 50 frames per second, but it was recorded at 30, so `--speed 0.6` is the real speed. The jump is from 1.20
@@ -161,7 +193,7 @@ the same motion in one table, with the best on top, and in one GIF:
 uv run compare.py
 ```
 
-I haven't tried any of these yet:
+The results above come from the last idea and from real jumps. I haven't tried the others yet:
 
 | Idea | Add this |
 | --- | --- |
@@ -169,15 +201,8 @@ I haven't tried any of these yet:
 | Start from the spin kick instead of from nothing. `pretrained` starts from the jump that comes already trained | `--start-from spinkick` |
 | More room for a fast kick, as for the backflip | `env.terminations.ee_body_pos.params.threshold=0.5` |
 | Scale everything the policy sees to a similar size, like [BeyondMimic](https://github.com/HybridRobotics/whole_body_tracking), where this task comes from | `agent.actor.obs_normalization=true agent.critic.obs_normalization=true` |
-| Practice the two seconds before a mistake too, as in BeyondMimic's paper | `env.commands.motion.adaptive_kernel_size=3` |
 | BeyondMimic's sensor noise for joint speeds, a third of Isaac Lab's | `env.observations.policy.joint_vel.noise.n_min=-0.5 env.observations.policy.joint_vel.noise.n_max=0.5` |
-
-The clip's spin kicks are in the air for 0.8 s, but the body rises only 16 cm. Gravity would make it rise 78. To see if
-the robot learns it faster with real jumps, train on this:
-
-```bash
-uv run convert.py g1_spinkick.npz spinkick-real.csv --jumps 2.07-2.87 4.67-5.47
-```
+| Practice the two seconds before a mistake too, as in BeyondMimic's paper | `env.commands.motion.adaptive_kernel_size=3` |
 
 ## Later
 
@@ -198,6 +223,7 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `train.py` | Trains on one motion, and calls the next three for the GIFs and the score |
 | `replay.py` | Lets a checkpoint try the motion once and saves what the robot did |
 | `render.py` | Draws that as a GIF, or any other motion |
+| `film.py` | Makes the GIFs at the top of this page: the trained robot, with its jumps in slow motion |
 | `score.py` | Runs 1,000 tries and reports how many finish, why the rest end, and how high the kick goes |
 | `compare.py` | Puts all runs on the same motion in one table and one GIF |
 | `g1.py` | Shared by the scripts for motions: the robot, and how to read a motion |
