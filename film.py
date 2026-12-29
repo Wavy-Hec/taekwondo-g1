@@ -4,7 +4,7 @@
 # ///
 """Make the GIFs at the top of the README: the trained robot alone, with its jumps in slow motion.
 
-    uv run film.py results/spinkick/model_29999.npz docs/spinkick.gif
+    uv run film.py results/spinkick/model_14999.npz docs/spinkick.gif
 
 The orange line is the path of the foot that goes highest. For everything that helps to judge a
 policy, like the motion it follows and where it fails, use render.py.
@@ -28,7 +28,8 @@ from render import FPS
 SLOW = 3  # times slower in the air
 LEAVES = 0.04  # m, how high both feet are when a jump counts as one
 TRAIL = 0.5  # s, how much of the foot's path stays visible
-COLORS, LAST_PICTURE = 200, 1200  # and milliseconds, before it starts over
+COLORS = 200
+LAST_PICTURE = 1200  # milliseconds, before it starts over
 FADED, ORANGE = (140, 145, 155), (255, 130, 40)
 SCENE = f"""
 <mujoco>

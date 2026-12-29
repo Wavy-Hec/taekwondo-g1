@@ -4,14 +4,13 @@ Teaching a Unitree G1 humanoid my own taekwondo routine, in simulation.
 
 <img src="docs/spinkick.gif" width="49%" alt="A G1 does two jumping spin kicks in a row"> <img src="docs/backflip.gif" width="49%" alt="A G1 does a backflip from standing">
 
-*Left: the trained robot, in simulation. Its jumps play at a third of the speed, and the orange line is the path of its
-foot. Right: the backflip it is learning now, as recorded. The tiles are 1 m wide.*
+*The trained robot, in simulation. The jumps play at a third of the speed, and the orange line is the path of the foot.
+The tiles are 1 m wide.*
 
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status:** it has learned the spin kick from a ready-made recording. The backflip is in training, and my own moves come
-after that.
+**Status:** it has learned the spin kick and the backflip from ready-made recordings. My own moves come next.
 
 ## The routine
 
@@ -22,13 +21,13 @@ Bow, front kick, jumping spin kick, bow. A backflip at the end if it works.
 | Motion | Trained for | Finished | Foot |
 | --- | --- | --- | --- |
 | Two jumping spin kicks | 1.1 hours | 1,000 of 1,000 tries | 1.41 m high, and the G1 is 1.32 m tall |
-| Backflip | still training | | |
+| Backflip | 1.7 hours | 992 of 1,000 tries | 1.27 m high |
 
 This is on an RTX 5080, with 8,192 robots at once. In every try the robot gets a shove at a random moment, and its weight,
 its grip and the noise of its sensors are random too. [What counts as finished](docs/rules.md#the-score).
 
-**A robot can only learn what is possible.** At first it fell in all 1,000 tries, always at a jump. In the recording, the
-body floats: it is in the air for 0.8 s, but rises only 16 cm. Gravity would bring it down in less than half that time. So
+**A robot can only learn what is possible.** At first it fell in all 1,000 tries. In the recording, the body
+floats: it is in the air for 0.8 s, but rises only 16 cm. Gravity would bring it down in less than half that time. So
 `convert.py` gave the jumps real gravity, and they became 0.54 s long and 36 cm high. I tried that and one other idea,
 each for 2,000 iterations or 18 minutes:
 
@@ -39,9 +38,10 @@ each for 2,000 iterations or 18 minutes:
 | Real jumps | 991 |
 | Both | 1,000 |
 
-**A score only sees what it looks for.** The first backflip landed in 995 of 1,000 tries. Then I measured how close its
-head came to the floor, and it touched it nearly every time. So now a try ends when that happens, and in training
-already when the head is less than 10 cm above the floor.
+**A score only sees what it looks for.** The first backflip got to the end in 995 of 1,000 tries. Then I measured how
+close its head came to the floor, and it touched it nearly every time. The next one kept its head up, but put a hand
+through the floor, because the hands of the simulated robot aren't solid. So now a try ends when either happens, and
+training is stricter still. The robot learned to jump higher instead. Its head now stays about 18 cm above the floor.
 
 ## Setup
 
@@ -184,6 +184,9 @@ to 1.70 s in [the video](https://huggingface.co/datasets/LuluCao/KungfuAthleteBo
 `check.py` marks `0.04 s late`: the feet are too fast, and a flip can't be slower. So the last setting lets hands and
 feet be 50 cm too high or too low before a try ends, instead of 25.
 
+I trained mine in three steps, 12,000 iterations in all, because I added the rules about its head and hands on the way.
+They are now there from the start, so one run should be enough, but I haven't tried that.
+
 ## Trying ideas
 
 Any of Isaac Lab's settings can go at the end of `train.py`. Give the run its own `--name`. Then this puts all runs on
@@ -193,7 +196,7 @@ the same motion in one table, with the best on top, and in one GIF:
 uv run compare.py
 ```
 
-The results above come from the last idea and from real jumps. I haven't tried the others yet:
+The results above use real jumps and practice before mistakes. I haven't tried the other ideas yet:
 
 | Idea | Add this |
 | --- | --- |
