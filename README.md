@@ -185,7 +185,9 @@ to 1.70 s in [the video](https://huggingface.co/datasets/LuluCao/KungfuAthleteBo
 feet be 50 cm too high or too low before a try ends, instead of 25.
 
 I trained mine in three steps, 12,000 iterations in all, because I added the rules about its head and hands on the way.
-They are now there from the start, so one run should be enough, but I haven't tried that.
+They are now there from the start, and one run gets most of the way: after 1.2 hours and 7,000 iterations, 996 of 1,000
+tries reached the end without a fall. But only 475 did it cleanly. In the others a hand or a foot was off, so the result
+above, with more training, is still the better one.
 
 ## Trying ideas
 
