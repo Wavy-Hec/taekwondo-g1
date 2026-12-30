@@ -25,7 +25,7 @@ Bow, front kick, two jumping spin kicks, bow, backflip. That is 19 seconds, and 
 | --- | --- | --- | --- |
 | Two jumping spin kicks | 1.1 hours | 1,000 of 1,000 tries | 1.41 m high, and the G1 is 1.32 m tall |
 | Backflip | 1.7 hours | 992 of 1,000 tries | 1.27 m high |
-| The whole routine | 2.3 hours | 708 of 1,000 tries, and 287 more with a hand or foot off | 1.39 m high |
+| The whole routine | 3.1 hours | 994 of 1,000 tries | 1.44 m high |
 
 This is on an RTX 5080, with 8,192 robots at once. In every try the robot gets a shove at a random moment, and its weight,
 its grip and the noise of its sensors are random too. [What counts as finished](docs/rules.md#the-score).
@@ -47,11 +47,12 @@ close its head came to the floor, and it touched it nearly every time. The next 
 through the floor, because the hands of the simulated robot aren't solid. So now a try ends when either happens, and
 training is stricter still. The robot learned to jump higher instead. Its head now stays about 18 cm above the floor.
 
-**A whole routine is harder than its moves.** 995 of 1,000 tries get to the end. But in 287 of them a hand or foot was
-more than 25 cm too high or too low on the way, mostly in the first spin kick. In training it may be off by 50 cm,
-because the backflip needs that, and closer than that only the reward pulls it, weakly. So how clean a checkpoint is was
-up to luck: 603 clean tries after 8,000 iterations, 1 after 10,000 and 768 after 12,000. Next, I train it further with
-the strict limit.
+**First learn it, then learn it cleanly.** After 2.3 hours, 995 of 1,000 tries got through the whole routine. But only
+708 finished: in the others a hand or foot was more than 25 cm too high or too low on the way. In training it was allowed
+to be off by 50 cm, because the backflip needs that at first. So how clean a checkpoint was came down to luck: 603 clean
+tries after 8,000 iterations, 1 after 10,000 and 768 after 12,000. Then I trained the same policy for 46 more minutes, now
+with a limit of 25 cm. That was enough: 994 of 1,000 finish. And it isn't luck anymore. Four checkpoints on the way there
+finished 989 to 997.
 
 ## Setup
 
@@ -212,6 +213,9 @@ curl --location --output frontkick.npz https://huggingface.co/datasets/LuluCao/K
 uv run convert.py frontkick.npz frontkick.csv --start 0.4 --end 1.78 --speed 0.6 --jumps
 ```
 
+Unlike the backflip, this one really was recorded at 50 frames per second. So the front kick is at 60% of its real speed
+here, and still has to get faster.
+
 ```bash
 uv run convert.py g1_spinkick.npz spinkick-short.csv --end 7.2 --jumps 2.07-2.87 4.67-5.47
 ```
@@ -224,7 +228,14 @@ uv run routine.py bow frontkick.csv spinkick-short.csv bow backflip.csv --save r
 uv run train.py routine.csv --robots 8192 --iterations 15000 env.terminations.ee_body_pos.params.threshold=0.5 env.commands.motion.adaptive_kernel_size=3
 ```
 
-This runs for 2.3 hours. The same works with my own moves later: any file from `convert.py` can take the place of these.
+This runs for 2.3 hours. Then it goes on for another 46 minutes from there, without the setting that gives hands and feet
+more room:
+
+```bash
+uv run train.py routine.csv --name routine-finer --start-from routine --robots 8192 --iterations 4500 env.commands.motion.adaptive_kernel_size=3
+```
+
+The same works with my own moves later: any file from `convert.py` can take the place of these.
 
 ## Trying ideas
 
