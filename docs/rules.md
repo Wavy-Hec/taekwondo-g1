@@ -16,6 +16,14 @@ Every limit and default that changes a result, and why it is there.
 | In motions from GMR and KungfuAthleteBot, the first frame is there twice | GMR leaves out the video's first picture, so all times would be a frame early |
 | Joints go by name | GMR and the simulated G1 list them leg by leg, and Isaac Lab's clips across the body: left hip, right hip, waist. In the wrong order they load without an error |
 
+## `routine.py`
+
+| Rule | Why |
+| --- | --- |
+| The robot bows by 40°. It takes 1 s to go down, stays there for 0.6 s and takes 1 s to come up. Its hips go back at the same time | Its center of mass has to stay above its feet, or it falls forward |
+| Every move is turned and shifted, so that it starts where the last one ended and faces the same way | On their own, all clips start at the origin |
+| Between two moves, no joint turns faster than 2.5 rad/s on average, and the change takes at least 0.4 s | The end of one move and the start of the next are different poses, and the robot can't jump from one to the other |
+
 ## `check.py`
 
 `LOOK` marks what is over its limit. Passing means that the recording isn't broken, not that the robot can do it. All

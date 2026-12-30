@@ -16,6 +16,7 @@ import render  # before the others, because it tells MuJoCo how to draw
 import check
 import convert
 import film
+import routine
 from g1 import COLUMNS, JOINTS, MODEL, Motion, foot_height, load_motion, play
 
 STAND = MODEL.key("stand").qpos
@@ -332,6 +333,47 @@ def test_a_pose_between_two_frames():
     motion = Motion(30, standing(2).qpos.astype(np.float32))  # as in the files from replay.py
     motion.qpos[1, KNEE] += 0.2
     assert film.pose_at(MODEL, motion, 0.25 / 30)[KNEE] == pytest.approx(STAND[KNEE] + 0.05, abs=1e-6)
+
+
+def test_a_bow_keeps_its_balance_and_comes_back_up():
+    bow = routine.bow()
+    assert bow.qpos[[0, -1]] == pytest.approx(np.tile(STAND, (2, 1)), abs=1e-6)
+    leans = [np.degrees(np.arccos(data.body("pelvis").xmat[8])) for data in play(bow)]
+    assert max(leans) == pytest.approx(routine.LEAN, abs=0.1)
+    for pose in bow.qpos:
+        feet, center = routine.feet_and_center(pose)
+        assert feet == pytest.approx(routine.START_FEET, abs=1e-6)  # they stay where they are
+        assert center[0] - feet[0] == pytest.approx(routine.START_AHEAD, abs=0.002)
+
+
+def test_a_move_goes_on_where_the_last_one_ended():
+    last, ahead = STAND.copy(), standing(11)
+    last[:2] = 3, -2
+    last[3:7] = np.cos(np.pi / 4), 0, 0, np.sin(np.pi / 4)  # turned to the left
+    ahead.qpos[:, 0] += np.linspace(5, 6, 11)
+    moved = routine.go_on_from(last, ahead)
+    assert moved.qpos[[0, -1], :2] == pytest.approx(np.array([[3, -2], [3, -1]]))
+    assert routine.heading(moved.qpos[-1]) == pytest.approx(np.pi / 2)
+
+
+def test_between_two_moves_nothing_is_too_fast_and_a_foot_stays_on_the_floor():
+    first = STAND.copy()
+    first[KNEE] += 1
+    first[HIP] -= 2
+    poses = routine.change(STAND, first)
+    steps = np.abs(np.diff(np.vstack([STAND, poses, first])[:, 7:], axis=0)).max()
+    assert steps * routine.FPS < 1.6 * routine.FASTEST  # it's slower at both ends, so faster in the middle
+    assert foot_height(Motion(30, poses)) == pytest.approx(0, abs=1e-6)
+
+
+def test_a_routine_has_all_its_moves(tmp_path, monkeypatch, capsys):
+    convert.save(standing(31), tmp_path / "kick.csv")
+    words = ["routine.py", "bow", str(tmp_path / "kick.csv"), "bow", "--save", str(tmp_path / "all.csv")]
+    monkeypatch.setattr(sys, "argv", words)
+    routine.main()
+    whole = load_motion(tmp_path / "all.csv")
+    assert whole.seconds == pytest.approx(2 * routine.bow().seconds + 1 + 2 * routine.SHORTEST, abs=0.05)
+    assert "Look at it next" in capsys.readouterr().out
 
 
 if __name__ == "__main__":

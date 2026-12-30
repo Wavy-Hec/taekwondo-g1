@@ -2,19 +2,21 @@
 
 Teaching a Unitree G1 humanoid my own taekwondo routine, in simulation.
 
+<img src="docs/routine.gif" width="66%" alt="A G1 bows, does a front kick and two jumping spin kicks, bows again and does a backflip">
+
 <img src="docs/spinkick.gif" width="49%" alt="A G1 does two jumping spin kicks in a row"> <img src="docs/backflip.gif" width="49%" alt="A G1 does a backflip from standing">
 
-*The trained robot, in simulation. The jumps play at a third of the speed, and the orange line is the path of the foot.
-The tiles are 1 m wide.*
+*The trained robot, in simulation. At the top, one policy does the whole routine. The jumps play at a third of the
+speed, and the orange line is the path of the foot. The tiles are 1 m wide.*
 
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status:** it has learned the spin kick and the backflip from ready-made recordings. My own moves come next.
+**Status:** it does the whole routine, put together from ready-made recordings. My own moves come next.
 
 ## The routine
 
-Bow, front kick, jumping spin kick, bow. A backflip at the end if it works.
+Bow, front kick, two jumping spin kicks, bow, backflip. That is 19 seconds, and one policy does all of it.
 
 ## Results
 
@@ -22,6 +24,7 @@ Bow, front kick, jumping spin kick, bow. A backflip at the end if it works.
 | --- | --- | --- | --- |
 | Two jumping spin kicks | 1.1 hours | 1,000 of 1,000 tries | 1.41 m high, and the G1 is 1.32 m tall |
 | Backflip | 1.7 hours | 992 of 1,000 tries | 1.27 m high |
+| The whole routine | 2.3 hours | 708 of 1,000 tries, and 287 more with a hand or foot off | 1.39 m high |
 
 This is on an RTX 5080, with 8,192 robots at once. In every try the robot gets a shove at a random moment, and its weight,
 its grip and the noise of its sensors are random too. [What counts as finished](docs/rules.md#the-score).
@@ -42,6 +45,11 @@ each for 2,000 iterations or 18 minutes:
 close its head came to the floor, and it touched it nearly every time. The next one kept its head up, but put a hand
 through the floor, because the hands of the simulated robot aren't solid. So now a try ends when either happens, and
 training is stricter still. The robot learned to jump higher instead. Its head now stays about 18 cm above the floor.
+
+**A whole routine is harder than its moves.** 995 of 1,000 tries get to the end. But in 287 of them a hand or foot was
+more than 25 cm too high or too low on the way, mostly in the first spin kick. In training it may be off by 50 cm,
+because the backflip needs that, so nothing pulls it any closer. How clean a checkpoint is was then up to luck: 603
+clean tries after 8,000 iterations, 1 after 10,000 and 768 after 12,000. Next, I train it further with the strict limit.
 
 ## Setup
 
@@ -189,6 +197,33 @@ They are now there from the start, and one run gets most of the way: after 1.2 h
 tries reached the end without a fall. But only 475 did it cleanly. In the others a hand or a foot was off, so the result
 above, with more training, is still the better one.
 
+## Step 4: the whole routine
+
+`routine.py` makes the bow and puts the moves together. Each one starts where the last one ended. The front kick is
+number 439 of the same collection, and the spin kick is cut off after its landing:
+
+```bash
+curl --location --output frontkick.npz https://huggingface.co/datasets/LuluCao/KungfuAthleteBot/resolve/ff09f3795dc99bef73b21413b03fa8470917a22c/kungfu_athlete_for_g1_29dof/datasets/org_smooth/ground_smoothed/439/439.npz
+```
+
+```bash
+uv run convert.py frontkick.npz frontkick.csv --start 0.4 --end 1.78 --speed 0.6 --jumps
+```
+
+```bash
+uv run convert.py g1_spinkick.npz spinkick-short.csv --end 7.2 --jumps 2.07-2.87 4.67-5.47
+```
+
+```bash
+uv run routine.py bow frontkick.csv spinkick-short.csv bow backflip.csv --save routine.csv
+```
+
+```bash
+uv run train.py routine.csv --robots 8192 --iterations 15000 env.terminations.ee_body_pos.params.threshold=0.5 env.commands.motion.adaptive_kernel_size=3
+```
+
+This runs for 2.3 hours. The same works with my own moves later: any file from `convert.py` can take the place of these.
+
 ## Trying ideas
 
 Any of Isaac Lab's settings can go at the end of `train.py`. Give the run its own `--name`. Then this puts all runs on
@@ -224,6 +259,7 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `setup.sh` | Gets a new computer ready |
 | `bench.py` | Finds out how many robots to train at once |
 | `convert.py` | Turns GMR's motion into a file Isaac Lab trains on, and repairs its jumps |
+| `routine.py` | Makes a bow, and puts several moves together into one routine |
 | `check.py` | Looks for a broken recording before a night is spent training on it |
 | `train.py` | Trains on one motion, and calls the next three for the GIFs and the score |
 | `replay.py` | Lets a checkpoint try the motion once and saves what the robot did |
@@ -240,7 +276,7 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 
 The training task and the spin kick are from [Isaac Lab](https://github.com/isaac-sim/IsaacLab). The G1 model is from
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), made by Unitree Robotics. The motion comes from
-video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR). The backflip is from
-[KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0).
+video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR). The front kick and the
+backflip are from [KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0).
 
 The code here is under the [MIT License](LICENSE). The motions, the robot's model and the tools keep their own licenses.
