@@ -12,7 +12,8 @@ speed, and the orange line is the path of the foot. The tiles are 1 m wide.*
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status:** it does the whole routine, put together from ready-made recordings. My own moves come next.
+**Status:** it does the whole routine, put together from ready-made recordings. Next it gets a
+[sparring partner](#next-a-sparring-partner), and later my own moves.
 
 ## The routine
 
@@ -243,6 +244,14 @@ The results above use real jumps and practice before mistakes. I haven't tried t
 | Scale everything the policy sees to a similar size, like [BeyondMimic](https://github.com/HybridRobotics/whole_body_tracking), where this task comes from | `agent.actor.obs_normalization=true agent.critic.obs_normalization=true` |
 | BeyondMimic's sensor noise for joint speeds, a third of Isaac Lab's | `env.observations.policy.joint_vel.noise.n_min=-0.5 env.observations.policy.joint_vel.noise.n_max=0.5` |
 | Practice the two seconds before a mistake too, as in BeyondMimic's paper | `env.commands.motion.adaptive_kernel_size=3` |
+
+## Next: a sparring partner
+
+1. **Arranged sparring.** One robot attacks. The other one steps back, blocks and answers, as in the one-step sparring
+   drill of taekwondo. Both follow recordings that fit together.
+2. **Free sparring.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this
+   for boxing, with the same robot, in three stages: copy recorded moves, which this project can do already, turn them
+   into skills that the robot can choose from, and only then fight. Without the first two stages, it didn't work.
 
 ## Later
 
