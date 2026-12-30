@@ -250,8 +250,9 @@ The results above use real jumps and practice before mistakes. I haven't tried t
 1. **Arranged sparring.** One robot attacks. The other one steps back, blocks and answers, as in the one-step sparring
    drill of taekwondo. Both follow recordings that fit together.
 2. **Free sparring.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this
-   for boxing, with the same robot, in three stages: copy recorded moves, which this project can do already, turn them
-   into skills that the robot can choose from, and only then fight. Without the first two stages, it didn't work.
+   for boxing, with the same robot and one graphics card, in three stages: copy recorded moves, which this project can do
+   already, turn them into skills that the robot can choose from, and then fight. Even then, it first practiced on an
+   opponent that only stood there. Without that practice, hits were too rare to learn from.
 
 ## Later
 
