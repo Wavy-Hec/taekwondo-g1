@@ -49,8 +49,9 @@ training is stricter still. The robot learned to jump higher instead. Its head n
 
 **A whole routine is harder than its moves.** 995 of 1,000 tries get to the end. But in 287 of them a hand or foot was
 more than 25 cm too high or too low on the way, mostly in the first spin kick. In training it may be off by 50 cm,
-because the backflip needs that, so nothing pulls it any closer. How clean a checkpoint is was then up to luck: 603
-clean tries after 8,000 iterations, 1 after 10,000 and 768 after 12,000. Next, I train it further with the strict limit.
+because the backflip needs that, and closer than that only the reward pulls it, weakly. So how clean a checkpoint is was
+up to luck: 603 clean tries after 8,000 iterations, 1 after 10,000 and 768 after 12,000. Next, I train it further with
+the strict limit.
 
 ## Setup
 
@@ -250,9 +251,9 @@ The results above use real jumps and practice before mistakes. I haven't tried t
 1. **Arranged sparring.** One robot attacks. The other one steps back, blocks and answers, as in the one-step sparring
    drill of taekwondo. Both follow recordings that fit together.
 2. **Free sparring.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this
-   for boxing, with the same robot and one graphics card, in three stages: copy recorded moves, which this project can do
-   already, turn them into skills that the robot can choose from, and then fight. Even then, it first practiced on an
-   opponent that only stood there. Without that practice, hits were too rare to learn from.
+   for boxing, with the same robot and one graphics card, in three stages: copy recorded moves, which this project does
+   for one recording at a time, learn to do them on a short command, and then fight by choosing commands. Even then, it
+   first practiced on an opponent that only stood there. Without that practice, hits were too rare to learn from.
 
 ## Later
 
