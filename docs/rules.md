@@ -156,3 +156,22 @@ These are for the next step, and no policy has trained with them yet.
 | Somebody hits the robot every 3 seconds on average, with 4 to 20 Ns for 40 to 100 ms | That is what landed kicks did in a simulation with two robots |
 | Half of its own kicks land, and push the foot back as hard | Kicking at a target that isn't there is easier than hitting one |
 | The normal score has no blows. `score.py --blows` adds them | So all results can be compared |
+
+## `aim.py`
+
+This is for the step after that, and no network has trained with it in the simulation yet.
+
+| Rule | Why |
+| --- | --- |
+| The policy that knows the moves doesn't learn any more. A small network picks the next move, and how far to turn at its beginning: 13 choices from 30° to the right to 30° to the left | Learning both at once is much harder. And a rule or a person can pick the moves in the same way |
+| It looks every 0.1 s, but it can only pick when the robot is back in its guard | The moves were only recorded from guard to guard |
+| It sees the opponent from the guard: how far ahead and to the left, how far away, and how fast it walks | That is what a camera could give |
+| The dummy has a G1's height: a trunk 32 cm wide, from 65 to 110 cm above the floor, and a head. It has no legs | A kick below the belt doesn't count in taekwondo either |
+| A move lands if the ankle or the toes are in it and faster than 2 m/s, once for each move | Touching it slowly is no kick |
+| It appears 1 to 2.5 m away, at most 60° to the side. Every 2 s on average it chooses anew: 3 of 10 times it stands still, and otherwise it walks somewhere at up to 0.5 m/s | From far away the robot has to step closer first |
+| It never comes closer than 0.6 m, so a robot that walks into it pushes it along. It never goes further away than 3 m | Nobody walks through the robot, and a match has a ring |
+| When a move lands, the foot gets pushed back, and a new dummy appears once the robot is back in its guard | Landing a kick is harder than kicking the air |
+| +1 for a move that lands and -1 for a fall. A point 10 s later counts half | Without the -1, a fall would only cost the points that could have come after it |
+| `aim_score.py` gives a rule written by hand the same task: kick if the dummy will be where a kick lands best, and otherwise take the step after which that will be soonest | A trained network is only worth it if it beats a simple rule |
+| That rule kicks if it misses the best place by less than 14 cm, and counts on 0.4 m/s for the way that is left | The trunk reaches 16 cm to each side, and the steps make 0.2 to 0.6 m/s |
+| The score: 1,000 robots get 20 s each against dummies that stand still, that walk about as in training, and that walk straight away at 0.25 m/s until the first kick lands. With one shove after 10 to 15 s, the noise of the training and its rules for a fall. The median only counts robots that landed a kick | So the network and the rule get the same test |

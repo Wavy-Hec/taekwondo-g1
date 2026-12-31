@@ -344,7 +344,9 @@ For that, the robots have to learn four more things, one after the other:
 1. **Stay up when a kick lands.** In a test a robot landed 56 jumping kicks on another one, and fell itself in 29 of
    them. So one policy learns 24 moves in any order (`moves.py`), and gets hit while it does them (`blows.py`). The code
    is here and tested, but the training hasn't run yet.
-2. **Aim.** A second, small network looks at the opponent and picks the next move.
+2. **Aim.** A second, small network looks at the opponent and picks the next move (`aim.py`). The opponent is a dummy
+   without a body, which stands there or walks about (`ghost.py`). A move that lands earns a point, and a fall costs one.
+   This is ready too, and trains after the first step.
 3. **React.** Without the clock of a drill, nobody knows when the other one attacks.
 4. **Fight.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this for
    boxing, with the same robot and one graphics card. It first practiced on an opponent that only stood there. Without
@@ -377,11 +379,14 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `widen.py` | Makes room in a trained policy for the new sense: how far it is from its place |
 | `spar.py`, `ring.py` | Lets two policies do a drill in one simulation, and the task with two robots for that |
 | `moves.py`, `blows.py` | For the next step: 24 moves that can follow each other in any order, and hits from outside |
+| `aim.py`, `ghost.py` | For the step after that: one move after the other against a dummy, and the dummy itself |
+| `chooser.py`, `aim_task.py` | The small network that picks these moves, and how it trains |
+| `aim_score.py`, `aim_film.py` | Test it against a rule written by hand, and make a GIF of a try |
 | `g1.py` | Shared by the scripts for motions: the robot, and how to read a motion |
 | `runs.py` | Shared by the scripts for training: the two methods, and a run with its files |
 | `tracking.py` | Shared by the scripts inside Isaac Lab: the task and its rules |
 | `test_motion.py`, `test_training.py` | The tests: `uv run test_motion.py`. GitHub also runs them after every push |
-| `test_blows.py` | The tests that need Isaac Lab: `cd ~/isaaclab-g1 && uv run --with pytest pytest ~/taekwondo-g1/test_blows.py` |
+| `test_blows.py`, `test_aim.py` | The tests that need Isaac Lab: `cd ~/isaaclab-g1 && uv run --with pytest pytest ~/taekwondo-g1/test_blows.py ~/taekwondo-g1/test_aim.py` |
 
 ## Credits
 
