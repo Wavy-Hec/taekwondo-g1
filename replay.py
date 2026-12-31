@@ -36,6 +36,12 @@ def calm_down(env_cfg):
     grip["static_friction_range"] = grip["dynamic_friction_range"] = (GRIP, GRIP)
 
 
+def pose(robot, task):
+    """Where the robots are, their direction, and the angles of their joints."""
+    place = robot.root_link_pos_w.torch - task.scene.env_origins
+    return torch.cat([place, robot.root_link_quat_w.torch, robot.joint_pos.torch], dim=1)
+
+
 @torch.inference_mode()
 def play(env, policy, rules):
     """Returns the robot's pose in every frame, and the second in which it first broke each rule."""
@@ -51,8 +57,7 @@ def play(env, policy, rules):
             for name, rule in rules.items():
                 if breaks(rule, task, command)[0]:
                     broken_at.setdefault(name, frame * task.step_dt)
-        place = robot.root_link_pos_w.torch - task.scene.env_origins
-        poses.append(torch.cat([place, robot.root_link_quat_w.torch, robot.joint_pos.torch], dim=1))
+        poses.append(pose(robot, task))
     return torch.cat(poses).cpu().numpy(), broken_at
 
 

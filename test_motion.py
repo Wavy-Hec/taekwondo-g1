@@ -15,9 +15,11 @@ from PIL import Image, ImageSequence
 import render  # before the others, because it tells MuJoCo how to draw
 import check
 import convert
+import drill
 import film
+import moves
 import routine
-from g1 import COLUMNS, JOINTS, MODEL, Motion, foot_height, load_motion, play
+from g1 import COLUMNS, FEET, JOINTS, MODEL, Motion, foot_height, load_motion, play, turned
 
 STAND = MODEL.key("stand").qpos
 KNEE, HIP = COLUMNS.index("left_knee_joint"), COLUMNS.index("left_hip_pitch_joint")
@@ -83,6 +85,25 @@ def test_gmr_files_keep_the_time_of_the_video(tmp_path, file):
     np.testing.assert_allclose(loaded.qpos[1:], motion.qpos[1:])
 
 
+def test_recordings_from_amass(tmp_path):
+    motion = standing(3)
+    motion.qpos[:, 3:7] = [0.927, 0.1, 0.2, 0.3]
+    motion.qpos[:, 7:] += np.linspace(0, 0.2, 29)
+    np.save(tmp_path / "kick.npy", motion.qpos[:, [0, 1, 2, 4, 5, 6, 3, *range(7, 36)]])  # x y z w
+    loaded = load_motion(tmp_path / "kick.npy")
+    assert loaded.fps == 120
+    np.testing.assert_allclose(loaded.qpos, motion.qpos)
+
+
+@pytest.mark.parametrize("file", ["kick.csv", "kick.pkl", "kick.npz"])
+def test_motions_are_loaded_the_way_mujoco_wants_them(tmp_path, file):
+    motion = standing()._replace(qpos=standing().qpos.astype(np.float32))
+    save = convert.save if file == "kick.csv" else save_like_gmr
+    save(motion, tmp_path / file)
+    qpos = load_motion(tmp_path / file).qpos
+    assert qpos.dtype == float and qpos.flags.c_contiguous  # each pose in one piece
+
+
 def test_cut_keeps_the_seconds_asked_for():
     motion = standing()
     motion.qpos[:, 0] = np.arange(60) / 30
@@ -108,6 +129,23 @@ def test_the_feet_end_up_on_the_floor(run_convert):
     np.testing.assert_allclose(run_convert(motion, "--jumps").qpos[:, :3], place, atol=0.005)
     place[20:30, 2] += 0.3  # without --jumps, the clip only moves as a whole
     np.testing.assert_allclose(run_convert(motion).qpos[:, :3], place, atol=0.005)
+
+
+def test_a_clip_is_turned_towards_the_opponent(run_convert):
+    motion = standing()
+    motion.qpos[:, 1] = np.linspace(0, 1, 60)  # it walks sideways to its left, where the opponent stands
+    clip = run_convert(motion, "--ahead 90")
+    assert clip.qpos[-1, :2] == pytest.approx([1, 0], abs=0.02)
+    assert routine.heading(clip.qpos[0]) == pytest.approx(-np.pi / 2)
+
+
+def test_turning_to_the_left():
+    qpos = np.tile(STAND, (2, 1))
+    qpos[1, 0] = 1
+    after = turned(qpos, np.pi / 2)
+    assert after[1, :2] == pytest.approx([0, 1])
+    assert routine.heading(after[0]) == pytest.approx(np.pi / 2)
+    assert qpos[1, 0] == 1  # the motion itself stays as it was
 
 
 def heights(motion):
@@ -329,6 +367,23 @@ def test_only_the_jump_is_in_slow_motion():
     assert times[0] == (0, False) and times[-1] == (1, False)
 
 
+def test_with_two_robots_the_kicks_are_in_slow_motion():
+    kick = standing(31)
+    kick.qpos[12:19, HIP] -= 1.5  # the leg is up from 0.4 to 0.6 s
+    slow = [second for second, kicking in film.moments(standing(31), kick) if kicking]
+    assert 0.38 < min(slow) and max(slow) < 0.62
+
+
+def test_two_robots_wear_blue_and_red():
+    robots = [standing(2), drill.facing(standing(2), 1.2)]
+    picture = np.asarray(film.film(robots, size=120, angle=-90, distance=3.5)[0], dtype=int)
+    red, green, blue = picture.transpose(2, 0, 1)
+    for more, less, side in ((blue, red, slice(None, 60)), (red, blue, slice(60, None))):
+        colored = (more > less + 40) & (more > green + 40)
+        assert colored[:, side].sum() > 20  # the first robot is on the left and wears blue
+        assert colored.sum() == colored[:, side].sum()
+
+
 def test_a_pose_between_two_frames():
     motion = Motion(30, standing(2).qpos.astype(np.float32))  # as in the files from replay.py
     motion.qpos[1, KNEE] += 0.2
@@ -374,6 +429,102 @@ def test_a_routine_has_all_its_moves(tmp_path, monkeypatch, capsys):
     whole = load_motion(tmp_path / "all.csv")
     assert whole.seconds == pytest.approx(2 * routine.bow().seconds + 1 + 2 * routine.SHORTEST, abs=0.05)
     assert "Look at it next" in capsys.readouterr().out
+
+
+def test_every_move_starts_on_its_second():
+    kick = standing(31)
+    kick.qpos[:, 0] += np.linspace(5, 6, 31)
+    kick.qpos[:, KNEE] += 1
+    both = drill.on_the_clock([(0, standing(31)), (3, kick)])
+    assert both.seconds == pytest.approx(4)
+    np.testing.assert_allclose(both.qpos[30:70], np.tile(STAND, (40, 1)))  # it waits
+    np.testing.assert_allclose(both.qpos[90:, KNEE], STAND[KNEE] + 1)
+    np.testing.assert_allclose(both.qpos[90:, 0], np.linspace(0, 1, 31), atol=1e-9)  # from where it stood
+
+
+def test_a_move_that_starts_too_early_is_refused():
+    with pytest.raises(SystemExit, match="1.2 s is too early. The robot is ready at 1.43 s"):
+        drill.on_the_clock([(0, standing(32)), (1.2, standing(31))])
+    assert drill.on_the_clock([(0, standing(32)), (1.43, standing(31))]).seconds == pytest.approx(73 / 30)
+
+
+def test_the_defender_faces_the_attacker():
+    walk = standing(31)
+    walk.qpos[:, 0] = np.linspace(0, 0.5, 31)
+    moved = drill.facing(walk, 2)
+    assert moved.qpos[[0, -1], :2] == pytest.approx(np.array([[2, 0], [1.5, 0]]))
+    assert abs(routine.heading(moved.qpos[0])) == pytest.approx(np.pi)
+
+
+def test_the_gap_between_two_robots():
+    walk = standing(31)
+    walk.qpos[15, 0] += 0.3
+    near, far = (drill.closest(walk, drill.facing(standing(31), distance)) for distance in (1.2, 1.7))
+    assert (near.second, far.second) == (0.5, 0.5)
+    assert far.meters - near.meters == pytest.approx(0.5, abs=0.01)
+    assert drill.closest(walk, drill.facing(standing(31), 0.2)).meters < 0  # inside each other
+
+
+def test_a_drill_has_two_motions_of_the_same_length(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    convert.save(standing(31), "kick.csv")
+    words = "--attacker 0=bow 4=kick.csv --defender 0=bow --distance 1.5"
+    monkeypatch.setattr(sys, "argv", ["drill.py", *words.split()])
+    drill.main()
+    attacker, defender = (load_motion(f"{name}.csv") for name in ("attacker", "defender"))
+    assert attacker.seconds == defender.seconds == pytest.approx(5)
+    assert defender.qpos[0, 0] == pytest.approx(1.5)
+    assert "closest" in capsys.readouterr().out
+
+
+def test_a_mirrored_move_uses_the_other_side():
+    kick = standing(3)
+    kick.qpos[:, 1] = [0, 0.1, 0.2]  # it goes to the left
+    kick.qpos[1, [KNEE, HIP]] += [0.5, -0.8]
+    kick.qpos[1, COLUMNS.index("left_hip_roll_joint")] += 0.3
+    kick.qpos[1, 3:7] = np.array([1, 0.1, 0.2, 0.3]) / np.sqrt(1.14)
+    other = moves.mirror(kick)
+    left, right = ([data.body(foot).xpos.copy() for data in play(motion)] for motion, foot in zip((kick, other), FEET))
+    np.testing.assert_allclose(right, np.array(left) * [1, -1, 1], atol=1e-6)
+    np.testing.assert_allclose(moves.mirror(other).qpos, kick.qpos, atol=1e-12)
+
+
+def test_waiting_is_cut_off():
+    motion = standing(121)
+    motion.qpos[45:, KNEE] += np.minimum(np.arange(76) / 30, 0.5)  # it only moves from 1.5 to 2 s
+    short = moves.without_waiting(motion)
+    assert short.seconds == pytest.approx(0.5 + 2 * moves.MARGIN, abs=0.07)
+    assert short.qpos[0, KNEE] == STAND[KNEE] and short.qpos[-1, KNEE] == pytest.approx(STAND[KNEE] + 0.5)
+
+
+@pytest.fixture
+def kick():
+    """It starts and ends in another pose than the guard, goes ahead and turns to the left."""
+    motion = standing(31)
+    motion.qpos[:, 0] = np.linspace(2, 2.5, 31)
+    motion.qpos[:, KNEE] += 0.4
+    half = np.linspace(0, 0.3, 31)
+    motion.qpos[:, 3:7] = np.stack([np.cos(half), 0 * half, 0 * half, np.sin(half)], axis=1)
+    return motion
+
+
+def test_a_move_goes_from_guard_to_guard(kick):
+    whole = moves.from_guard_to_guard(kick, STAND)
+    np.testing.assert_allclose(whole.qpos[0], STAND, atol=1e-9)
+    np.testing.assert_allclose(whole.qpos[-1, 7:], STAND[7:], atol=1e-9)
+    assert whole.qpos[-1, :2] == pytest.approx([0.5, 0]) and routine.heading(whole.qpos[-1]) == pytest.approx(0.6)
+    assert np.abs(np.diff(whole.qpos[:, 7:], axis=0)).max() * 30 < 1.6 * routine.FASTEST
+
+
+def test_moves_in_random_order(kick):
+    known = {"kick": moves.from_guard_to_guard(kick, STAND), "wait": standing(20)}
+    one, again, other = (moves.sequence(known, 20, np.random.default_rng(seed)) for seed in (0, 0, 1))
+    np.testing.assert_array_equal(one.qpos, again.qpos)
+    assert one.qpos.shape != other.qpos.shape or not np.allclose(one.qpos, other.qpos)
+    assert 20 <= one.seconds < 23
+    steps = np.linalg.norm(np.diff(one.qpos[:, :2], axis=0), axis=1)
+    assert steps.max() < 0.03  # it goes on where the last move ended
+    assert np.abs(np.diff(one.qpos[:, 7:], axis=0)).max() * 30 < 1.6 * routine.FASTEST
 
 
 if __name__ == "__main__":

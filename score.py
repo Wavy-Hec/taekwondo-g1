@@ -32,14 +32,19 @@ def run_tries(env, policy, limb_rule):
     """Let every robot try the motion once, and write down how it goes."""
     task = env.unwrapped
     command = task.command_manager.get_term("motion")
-    seconds = command.motion.time_step_total * task.step_dt
-    feet = [command.cfg.body_names.index(name) for name in FEET]
-    peaks = command.motion.body_pos_w[:, feet, 2].amax(dim=0)
-    kicking = feet[peaks.argmax()]  # the foot that goes highest in the motion
+    clips = list(zip(command.motion.motion_starts, command.motion.motion_ends, strict=True))
+    lengths = [(end - start).item() * task.step_dt for start, end in clips]
+    seconds = max(lengths)
+    feet = torch.tensor([command.cfg.body_names.index(name) for name in FEET], device=task.device)
+    peaks = torch.stack([command.motion.body_pos_w[start:end, feet, 2].amax(dim=0) for start, end in clips])
+    robots = torch.arange(task.num_envs, device=task.device)
+    # with many motions, every robot gets the next one. Of each, the foot counts that goes highest in it
+    recorded, highest = peaks[robots % len(peaks)].max(dim=1)
+    kicking = feet[highest]
 
     # the first shove comes at a random moment, and the second one would only come after the end
     shove = task.event_manager.get_term_cfg("push_robot")
-    shove.interval_range_s = (0.0, seconds)
+    shove.interval_range_s = (0.0, min(lengths))
     env.reset()
     shove.interval_range_s = (seconds, seconds)
     obs = env.get_observations()
@@ -57,12 +62,13 @@ def run_tries(env, policy, limb_rule):
         running &= ~ended  # these are already back at the start, so they don't count any more
         limb_off |= running & breaks(limb_rule, task, command)
         good_steps += running & ~limb_off
-        foot = command.robot_body_pos_w[:, kicking, 2]
-        measured.append(torch.stack([foot, *(command.metrics[name] for name in ERRORS)]))
+        foot = command.robot_body_pos_w[robots, kicking, 2]
+        now = torch.stack([foot, *(command.metrics[name] for name in ERRORS)])
+        measured.append(now.masked_fill(~running, torch.nan))  # some motions are over before others
     return {
         "seconds": seconds,
         "step": task.step_dt,
-        "recorded_kick": peaks.max().item(),
+        "recorded_kicks": recorded,
         "ended_by": ended_by,
         "limb_off": limb_off,
         "good_steps": good_steps,
@@ -83,15 +89,17 @@ def summarize(tries):
         "ended_by": {reason: int((ended_by[rule] & ~to_the_end).sum()) for rule, reason in FAILURES.items()},
     }
     if to_the_end.any():
-        # without the last step, in which these robots are already back at the start
+        # without the last step, in which all of these robots are already back at the start
         foot, pose, place, angle = torch.stack(tries["measured"][:-1], dim=1)[:, :, to_the_end]
-        angle = angle.mean(dim=1)  # of all tries in every step, so a bow that they skip stands out
-        score["kick_height_m"] = round(foot.amax(dim=0).mean().item(), 3)
-        score["body_error_cm"] = round(100 * pose.mean().item(), 1)
-        score["place_error_cm"] = round(100 * place.mean().item(), 1)
+        # of all tries in every step, so a bow that they skip stands out. 0 when no try runs anymore
+        angle = angle.nanmean(dim=1).nan_to_num(0)
+        score["kick_height_m"] = round(foot.nan_to_num(0).amax(dim=0).mean().item(), 3)
+        score["body_error_cm"] = round(100 * pose.nanmean().item(), 1)
+        score["place_error_cm"] = round(100 * place.nanmean().item(), 1)
         score["worst_angle_deg"] = round(math.degrees(angle.max().item()), 1)
         score["worst_angle_at_s"] = round(angle.argmax().item() * tries["step"], 1)
-    score["recorded_kick_height_m"] = round(tries["recorded_kick"], 3)
+    same = to_the_end if to_the_end.any() else slice(None)
+    score["recorded_kick_height_m"] = round(tries["recorded_kicks"][same].mean().item(), 3)
     if not finished.all():
         half_seconds = (tries["good_steps"][~finished] * tries["step"] * 2).long()
         score["most_go_wrong_at_s"] = torch.bincount(half_seconds).argmax().item() / 2
@@ -104,10 +112,11 @@ def main():
     parser.add_argument("--tries", type=int, default=1000, help="how many (%(default)s)")
     parser.add_argument("--seed", type=int, default=42, help="for the random numbers (%(default)s)")
     parser.add_argument("--save", type=Path, help="also write the score to this .json file")
+    parser.add_argument("--blows", action="store_true", help="hit the robot now and then, as in blows.py")
     add_launcher_args(parser)
     args, settings = parse(parser)
 
-    env_cfg, agent_cfg = make_config(args, args.tries, settings)
+    env_cfg, agent_cfg = make_config(args, args.tries, settings, args.blows)
     env_cfg.seed = agent_cfg.seed = args.seed
     env_cfg.events.push_robot.resample_interval_on_reset = True
     limb_rule = take_out(env_cfg, LIMBS)

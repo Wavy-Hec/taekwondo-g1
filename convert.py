@@ -17,7 +17,7 @@ import argparse
 
 import numpy as np
 
-from g1 import COLUMNS, Motion, foot_height, load_motion, play
+from g1 import COLUMNS, Motion, foot_height, load_motion, play, turned
 
 FPS = 30  # what Isaac Lab expects from a .csv
 GRAVITY = 9.81
@@ -109,6 +109,7 @@ def main():
     parser.add_argument("--end", type=float, help="last second to keep")
     parser.add_argument("--jumps", type=jump, nargs="*", action="extend", metavar="FROM-TO", help="all jumps, or none")
     parser.add_argument("--speed", type=float, default=1, help="0.7 plays it at 70%% of its speed")
+    parser.add_argument("--ahead", type=float, default=0, help="the direction in the file that becomes ahead (degrees)")
     args = parser.parse_args()
     if args.speed <= 0:
         parser.error("--speed has to be more than 0")
@@ -117,6 +118,7 @@ def main():
     motion = retime(motion.qpos, np.arange(len(motion.qpos)) / (motion.fps * args.speed))
     # start at the origin, with the lower foot on the floor. The median, because of jumps and bad frames
     motion.qpos[:, :3] -= [*motion.qpos[0, :2], np.median(foot_height(motion))]
+    motion = Motion(FPS, turned(motion.qpos, -np.radians(args.ahead)))
 
     jumps = in_frames(args.jumps or [], args.start, args.speed, len(motion.qpos))
     for first, last in other_jumps(motion, jumps):

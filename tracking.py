@@ -3,14 +3,19 @@
 import gymnasium as gym
 import isaaclab_tasks  # noqa: F401  (registers the tasks)
 import torch
-from isaaclab.managers import RewardTermCfg, TerminationTermCfg
+from isaaclab.managers import EventTermCfg, ObservationTermCfg, RewardTermCfg, TerminationTermCfg
+from isaaclab.utils import configclass
 from isaaclab.utils.math import quat_apply
+from isaaclab.utils.noise import UniformNoiseCfg
 from isaaclab_newton.envs.mdp import solver_fault, zero_reward_on_solver_fault
 from isaaclab_rl.entrypoints.backends.runner_rsl_rl import configure_rsl_rl_env_cfg, create_rsl_rl_runner
 from isaaclab_rl.entrypoints.common import resolve_published_checkpoint
+from isaaclab_tasks.core.motion_tracking import mdp
 from isaaclab_tasks.core.motion_tracking.config.g1.env_cfg import G1MotionTrackingEnvCfg
-from isaaclab_tasks.utils import resolve_task_config
+from isaaclab_tasks.core.motion_tracking.motion_tracking_env_cfg import EventCfg, ObservationsCfg
+from isaaclab_tasks.utils import preset, resolve_task_config
 
+from blows import Blows
 from runs import TASK, TRAINERS
 
 # The rules that end a try too early. The first two are Isaac Lab's own for this task, the others are added below
@@ -39,9 +44,42 @@ TRAINING_ONLY = (
 )
 
 
-def below(task, part, height):
+@configclass
+class PartnerPolicyCfg(ObservationsCfg.PolicyCfg):
+    """What a policy sees in a drill with a partner: also how far it is from its place, ahead, to the left and up."""
+
+    place = ObservationTermCfg(
+        func=mdp.motion_anchor_pos_b,
+        params={"command_name": "motion"},
+        noise=UniformNoiseCfg(n_min=-0.05, n_max=0.05),
+    )
+
+
+# it runs in every step, and decides itself when a blow comes
+BLOWS = EventTermCfg(func=Blows, mode="interval", interval_range_s=(0.0, 0.0), is_global_time=True)
+
+
+@configclass
+class ChoiceOfEventsCfg(EventCfg):
+    """What happens to the robots at random, with or without blows."""
+
+    blows = preset(default=None, blows=BLOWS)
+
+
+def task():
+    """Isaac Lab's task. With presets=partner, the policy also sees its place. With presets=partner,blows, the robot
+    gets hit now and then as well."""
+    env_cfg = G1MotionTrackingEnvCfg()
+    env_cfg.events = ChoiceOfEventsCfg()
+    alone = env_cfg.observations.policy
+    partner = PartnerPolicyCfg(enable_corruption=True, concatenate_terms=True)
+    env_cfg.observations.policy = preset(default=alone, partner=partner)
+    return env_cfg
+
+
+def below(task, part, height, command_name="motion"):
     """Which robots have this part less than this many meters above the floor."""
-    command, (links, point) = task.command_manager.get_term("motion"), part
+    command, (links, point) = task.command_manager.get_term(command_name), part
     numbers = [command.cfg.body_names.index(link) for link in links]
     turned = command.robot_body_quat_w[:, numbers]
     point = torch.tensor(point, device=task.device).expand(*turned.shape[:2], 3)
@@ -61,7 +99,7 @@ def protected_task():
     Isaac Lab has these two rules but doesn't use them here. Without them, one broken robot ends the whole training.
     A try also ends if the head or a hand gets too low. Without that, the robot learns to flip over its head.
     """
-    env_cfg = G1MotionTrackingEnvCfg()
+    env_cfg = task()
     add_floor_rules(env_cfg, LOWEST_IN_TRAINING)
     env_cfg.terminations.solver_fault = TerminationTermCfg(func=solver_fault)
     env_cfg.rewards.solver_fault = RewardTermCfg(func=zero_reward_on_solver_fault, weight=1.0)
@@ -79,20 +117,23 @@ def add_policy_args(parser):
     parser.add_argument("--trainer", choices=TRAINERS, default="ppo", help="how it was trained (%(default)s)")
 
 
-def make_config(args, robots, settings):
-    """The task with every try running from the start of the motion to its end."""
+def make_config(args, robots, settings, blows=False):
+    """The task with every try running from the start of the motion to its end. Blows only come if the test wants them,
+    and not because the policy trained with them."""
     trainer = TRAINERS[args.trainer]
+    gym.registry[TASK].kwargs["env_cfg_entry_point"] = task
     # the policy may need the rest to load, like agent.actor.hidden_dims=[1024,512]
     kept = [setting for setting in settings if not setting.startswith(TRAINING_ONLY) and ".noise" not in setting]
     env_cfg, agent_cfg = resolve_task_config(TASK, trainer.agent, overrides=[*trainer.settings, *kept])
     # SuperMimic refuses rules it doesn't know, unless they are called a time_out
     add_floor_rules(env_cfg, LOWEST, time_out=True)
     env_cfg.terminations.solver_fault = TerminationTermCfg(func=solver_fault, time_out=True)
+    env_cfg.events.blows = BLOWS if blows else None
     command = env_cfg.commands.motion
     command.sampling_mode = "start"
     if args.motion:
         command.motion_file = args.motion
-        command.csv.header = args.motion.endswith(".csv")  # match the joints by name
+        command.csv.header = not args.motion.endswith(".npz")  # match the joints by name
     env_cfg.scene.num_envs = robots
     env_cfg.episode_length_s = 3600.0  # the motion ends a try, not the clock
     if args.device:

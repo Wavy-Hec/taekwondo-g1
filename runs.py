@@ -141,22 +141,25 @@ class Run:
             command += ["--checkpoint", self.start_from, "--no-resume_optimizer_state"]
         command += ["--agent", trainer.agent, *trainer.settings, f"agent.save_interval={trainer.save_every}"]
         command += [f"env.commands.motion.motion_file={HERE / self.motion}"]
-        if self.motion.endswith(".csv"):
+        if not self.motion.endswith(".npz"):
             command += ["env.commands.motion.csv.header=true"]  # match the joints by name
         return command + self.settings
 
-    def policy_command(self, script, checkpoint, device, save):
+    def policy_command(self, script, checkpoint, motion, device, save):
         """For replay.py and score.py, which run in Isaac Lab too."""
         command = ["uv", "run", "python", str(HERE / script), "--checkpoint", checkpoint]
-        command += ["--motion", str(HERE / self.motion), "--trainer", self.trainer, "--device", device]
+        command += ["--motion", str(motion), "--trainer", self.trainer, "--device", device]
         return [*command, "--save", str(save), *self.settings]
 
     def replay_file(self, checkpoint):
         return self.results / f"{Path(checkpoint).stem}.npz"
 
     def replay_command(self, checkpoint):
-        command = self.policy_command("replay.py", checkpoint, "cpu", self.replay_file(checkpoint))
+        motion = HERE / self.motion
+        if motion.is_dir():  # the first one of many
+            motion = min(motion.glob("*.csv"))
+        command = self.policy_command("replay.py", checkpoint, motion, "cpu", self.replay_file(checkpoint))
         return ["env", "CUDA_VISIBLE_DEVICES=", *command]  # leaves all of the card's memory to the training
 
     def score_command(self, checkpoint):
-        return self.policy_command("score.py", checkpoint, self.device, self.results / "score.json")
+        return self.policy_command("score.py", checkpoint, HERE / self.motion, self.device, self.results / "score.json")

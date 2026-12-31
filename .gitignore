@@ -1,6 +1,7 @@
 # downloaded or made by the tools
 mujoco_menagerie
 *.npz
+*.npy
 *.csv
 /*.gif
 results/

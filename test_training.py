@@ -157,6 +157,19 @@ def test_a_whole_run(run_train, capsys):
     assert REPORT in printed
 
 
+def test_a_folder_of_motions(run_train, tmp_path):
+    folder = tmp_path / "sequences"
+    folder.mkdir()
+    for name in ("01.csv", "00.csv"):
+        (folder / name).touch()
+    training, *rest = run_train("sequences", ([0, 29_999], 0))
+    assert f"env.commands.motion.motion_file={folder}" in training
+    assert "env.commands.motion.csv.header=true" in training
+    for script, motion in (("replay.py", folder / "00.csv"), ("score.py", folder)):  # GIFs only show the first one
+        used = [option(command, "--motion") for command in rest if str(runs.HERE / script) in command]
+        assert set(used) == {str(motion)}
+
+
 def test_supermimic(run_train):
     training, *_ = run_train("spinkick.npz --trainer supermimic --iterations 5000", ([0, 4999], 0))
     assert option(training, "--agent") == "rsl_rl_supermimic_cfg_entry_point"

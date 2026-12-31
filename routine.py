@@ -17,7 +17,7 @@ import mujoco
 import numpy as np
 
 from convert import FPS, save
-from g1 import FEET, JOINTS, MODEL, Motion, foot_height, load_motion
+from g1 import FEET, JOINTS, MODEL, Motion, foot_height, load_motion, turned
 
 STAND = MODEL.key("stand").qpos
 HIPS, ANKLES = (
@@ -78,21 +78,16 @@ def heading(pose):
 
 def go_on_from(last, move):
     """Turn and shift a move, so that it starts where the robot stands and faces the same way."""
-    turn = heading(last) - heading(move.qpos[0])
-    qpos, around = move.qpos.copy(), np.array([np.cos(turn / 2), 0, 0, np.sin(turn / 2)])
-    x, y = (qpos[:, :2] - qpos[0, :2]).T
-    qpos[:, 0] = last[0] + np.cos(turn) * x - np.sin(turn) * y
-    qpos[:, 1] = last[1] + np.sin(turn) * x + np.cos(turn) * y
-    for pose in qpos:
-        mujoco.mju_mulQuat(pose[3:7], around, pose[3:7].copy())
+    qpos = turned(move.qpos, heading(last) - heading(move.qpos[0]))
+    qpos[:, :2] += last[:2] - qpos[0, :2]
     return Motion(move.fps, qpos)
 
 
-def change(last, first):
+def change(last, first, shortest=SHORTEST):
     """The frames between two poses, without the poses themselves. The lower foot stays on the floor."""
     way = np.zeros(MODEL.nv)
     mujoco.mj_differentiatePos(MODEL, way, 1, last, first)
-    frames = int(np.ceil(max(SHORTEST, np.abs(way[6:]).max() / FASTEST) * FPS))
+    frames = int(np.ceil(max(shortest, np.abs(way[6:]).max() / FASTEST) * FPS))
     poses = np.tile(last, (frames - 1, 1))
     for pose, part in zip(poses, ease(np.arange(1, frames) / frames), strict=True):
         mujoco.mj_integratePos(MODEL, pose, way, part)

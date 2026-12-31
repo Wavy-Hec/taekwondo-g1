@@ -2,18 +2,20 @@
 
 Teaching a Unitree G1 humanoid my own taekwondo routine, in simulation.
 
-<img src="docs/routine.gif" width="66%" alt="A G1 bows, does a front kick and two jumping spin kicks, bows again and does a backflip">
+<img src="docs/routine.gif" width="49%" alt="A G1 bows, does a front kick and two jumping spin kicks, bows again and does a backflip"> <img src="docs/sparring.gif" width="49%" alt="Two G1s bow. The blue one steps in and does a front kick. The red one steps back and answers with an axe kick. They bow again">
 
 <img src="docs/spinkick.gif" width="49%" alt="A G1 does two jumping spin kicks in a row"> <img src="docs/backflip.gif" width="49%" alt="A G1 does a backflip from standing">
 
-*The trained robot, in simulation. At the top, one policy does the whole routine. The jumps play at a third of the
-speed, and the orange line is the path of the foot. The tiles are 1 m wide.*
+*The trained robots, in simulation. Top left, one policy does the whole routine. Top right, two robots do an arranged
+drill: both know what comes, so it isn't a fight. The jumps and the kicks of the drill play at a third of the speed, and
+the line is the path of the foot. The tiles are 1 m wide.*
 
 I film myself, turn the video into robot motion, and train a policy with reinforcement learning until the robot can
 follow the motion without falling. Then I score it over 1,000 tries.
 
-**Status:** it does the whole routine, put together from ready-made recordings. Next it gets a
-[sparring partner](#next-a-sparring-partner), and later my own moves.
+**Status:** it does the whole routine, put together from ready-made recordings, and a
+[sparring drill](#step-5-a-sparring-drill) with a second robot. Next they learn to [spar freely](#next-free-sparring),
+and later my own moves.
 
 ## The routine
 
@@ -26,6 +28,7 @@ Bow, front kick, two jumping spin kicks, bow, backflip. That is 19 seconds, and 
 | Two jumping spin kicks | 1.1 hours | 1,000 of 1,000 tries | 1.41 m high, and the G1 is 1.32 m tall |
 | Backflip | 1.7 hours | 992 of 1,000 tries | 1.27 m high |
 | The whole routine | 3.1 hours | 994 of 1,000 tries | 1.44 m high |
+| A sparring drill, two robots together | 1 hour each, from the routine on | both of them in 988 of 1,000 tries | front kick 0.72 m, axe kick 1.31 m high |
 
 This is on an RTX 5080, with 8,192 robots at once. In every try the robot gets a shove at a random moment, and its weight,
 its grip and the noise of its sensors are random too. [What counts as finished](docs/rules.md#the-score).
@@ -237,6 +240,83 @@ uv run train.py routine.csv --name routine-finer --start-from routine --robots 8
 
 The same works with my own moves later: any file from `convert.py` can take the place of these.
 
+## Step 5: a sparring drill
+
+In taekwondo you learn to spar with drills first: one attacks, and the other one already knows what comes. Here both
+bow, the attacker steps in and does a front kick, and the defender steps back and answers with an axe kick. Then the
+attacker steps back too, and they bow again.
+
+The moves are recordings of a martial artist. They are from ACCAD, a part of [AMASS](https://amass.is.tue.mpg.de), and
+[Kun Zhao moved them onto the G1](https://huggingface.co/datasets/fleaven/Retargeted_AMASS_for_robotics). AMASS is only
+for non-commercial use, so the files are not in this repo:
+
+```bash
+from=https://huggingface.co/datasets/fleaven/Retargeted_AMASS_for_robotics/resolve/275c4c4a028cadf5241c10a613c2f11913531ad2/g1/ACCAD
+curl --location --output ready.npy "$from/Male2MartialArtsStances_c3d/D8%20-%20bow%20to%20ready_poses_120_jpos.npy"
+curl --location --output relax.npy "$from/Male2MartialArtsStances_c3d/D4%20-%20ready%20to%20relax_poses_120_jpos.npy"
+curl --location --output stepin.npy "$from/MartialArtsWalksTurns_c3d/E3%20-%20advance_poses_120_jpos.npy"
+curl --location --output stepback.npy "$from/MartialArtsWalksTurns_c3d/E5%20-%20retreat_poses_120_jpos.npy"
+curl --location --output fastkick.npy "$from/Male2MartialArtsKicks_c3d/G3%20-%20front%20kick_poses_120_jpos.npy"
+curl --location --output axekick.npy "$from/Male2MartialArtsKicks_c3d/G6%20-%20%20axe%20kick_poses_120_jpos.npy"
+```
+
+`--ahead` is the direction in which the opponent stands. The front kick is at 74% of its real speed, because the motor in
+the robot's knee is not faster:
+
+```bash
+uv run convert.py ready.npy ready.csv --end 3.2 --ahead 90 --jumps
+uv run convert.py stepin.npy stepin.csv --start 0.4 --end 1.45 --ahead 90 --jumps
+uv run convert.py fastkick.npy fastkick.csv --start 0.2 --end 1.7 --speed 0.74 --ahead 129 --jumps
+uv run convert.py stepback.npy stepback.csv --start 5.1 --end 6.2 --speed 1.25 --ahead 90 --jumps
+uv run convert.py axekick.npy axekick.csv --start 0.9 --end 2.85 --speed 0.85 --ahead 80 --jumps
+uv run convert.py relax.npy relax.csv --start 1.4 --end 4 --ahead 90 --jumps
+```
+
+`drill.py` puts them on one clock. `5.3=fastkick.csv` means that the kick starts after 5.3 seconds:
+
+```bash
+uv run drill.py --distance 1.35 \
+    --attacker 0=ready.csv 3.8=stepin.csv 5.3=fastkick.csv 7.8=stepback.csv 10=relax.csv 13.1=bow \
+    --defender 0=ready.csv 5.3=stepback.csv 7.3=axekick.csv 10=relax.csv 13.1=bow
+```
+
+Both kicks would hit if the other robot stayed where it is. They miss by 9 and 7 cm, because the other one steps back
+in time.
+
+On its own, a robot can't see where it stands. That didn't matter in the routine, but two robots have to keep their
+distance. So now each one also sees how far it is from its place next to the other one. Those are three more numbers,
+and `widen.py` makes room for them in the policy of the routine. That way nobody starts from zero:
+
+```bash
+cd ~/isaaclab-g1
+uv run python ~/taekwondo-g1/widen.py logs/rsl_rl/routine-finer/<run>/model_19499.pt logs/wide/model_19499.pt
+```
+
+`presets=partner` turns the new sense on. The other new setting makes the training twice as strict about the place. Each
+robot trains for an hour, without the other one:
+
+```bash
+cd ~/taekwondo-g1
+uv run train.py attacker.csv --start-from ~/isaaclab-g1/logs/wide/model_19499.pt --robots 8192 --iterations 6000 env.commands.motion.adaptive_kernel_size=3 env.rewards.motion_global_anchor_pos.params.std=0.15 presets=partner
+uv run train.py defender.csv --start-from ~/isaaclab-g1/logs/wide/model_19499.pt --robots 8192 --iterations 6000 env.commands.motion.adaptive_kernel_size=3 env.rewards.motion_global_anchor_pos.params.std=0.15 presets=partner
+```
+
+`spar.py` puts both into one simulation, where they can touch and push each other:
+
+```bash
+cd ~/isaaclab-g1
+uv run python ~/taekwondo-g1/spar.py --tries 1000 --device cuda:0 --save ~/taekwondo-g1/results/sparring \
+    --attacker logs/rsl_rl/attacker/<run>/model_25499.pt --defender logs/rsl_rl/defender/<run>/model_25499.pt
+```
+
+**In 988 of 1,000 tries both stay on their feet,** although each of them gets a shove at a random moment. On average
+they are 3.8 cm away from where they should be. With the policy of the routine, which doesn't see its place and never
+practiced the drill, it was 27 cm. The attacker's foot never touched the defender. The defender's foot brushed an arm of
+the attacker in 15 tries, and a leg in one.
+
+**It is arranged.** Both know the order by heart. If the attacker stood still, the defender would step back and kick
+anyway.
+
 ## Trying ideas
 
 Any of Isaac Lab's settings can go at the end of `train.py`. Give the run its own `--name`. Then this puts all runs on
@@ -257,19 +337,23 @@ The results above use real jumps and practice before mistakes. I haven't tried t
 | BeyondMimic's sensor noise for joint speeds, a third of Isaac Lab's | `env.observations.policy.joint_vel.noise.n_min=-0.5 env.observations.policy.joint_vel.noise.n_max=0.5` |
 | Practice the two seconds before a mistake too, as in BeyondMimic's paper | `env.commands.motion.adaptive_kernel_size=3` |
 
-## Next: a sparring partner
+## Next: free sparring
 
-1. **Arranged sparring.** One robot attacks. The other one steps back, blocks and answers, as in the one-step sparring
-   drill of taekwondo. Both follow recordings that fit together.
-2. **Free sparring.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this
-   for boxing, with the same robot and one graphics card, in three stages: copy recorded moves, which this project does
-   for one recording at a time, learn to do them on a short command, and then fight by choosing commands. Even then, it
-   first practiced on an opponent that only stood there. Without that practice, hits were too rare to learn from.
+For that, the robots have to learn four more things, one after the other:
+
+1. **Stay up when a kick lands.** In a test a robot landed 56 jumping kicks on another one, and fell itself in 29 of
+   them. So one policy learns 23 moves in any order (`moves.py`), and gets hit while it does them (`blows.py`). The code
+   is here and tested, but the training hasn't run yet.
+2. **Aim.** A second, small network looks at the opponent and picks the next move.
+3. **React.** Without the clock of a drill, nobody knows when the other one attacks.
+4. **Fight.** Both learn by sparring against each other. [RoboStriker](https://arxiv.org/abs/2601.22517) did this for
+   boxing, with the same robot and one graphics card. It first practiced on an opponent that only stood there. Without
+   that practice, hits were too rare to learn from.
 
 ## Later
 
-- Kicks without filming: [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) has 21 motion-captured
-  martial arts kicks, free to use with credit. GMR reads them in [AMASS](https://amass.is.tue.mpg.de/)'s SMPL-X format.
+- More kicks without filming: [ACCAD](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) has 21
+  motion-captured martial arts kicks, and the drill uses two of them.
 - Put a target where the foot passes and count hits.
 
 ## The scripts
@@ -286,19 +370,27 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `train.py` | Trains on one motion, and calls the next three for the GIFs and the score |
 | `replay.py` | Lets a checkpoint try the motion once and saves what the robot did |
 | `render.py` | Draws that as a GIF, or any other motion |
-| `film.py` | Makes the GIFs at the top of this page: the trained robot, with its jumps in slow motion |
+| `film.py` | Makes the GIFs at the top of this page: one or two trained robots, with jumps and kicks in slow motion |
 | `score.py` | Runs 1,000 tries and reports how many finish, why the rest end, and how high the kick goes |
 | `compare.py` | Puts all runs on the same motion in one table and one GIF |
+| `drill.py` | Puts the moves of an attacker and a defender on one clock |
+| `widen.py` | Makes room in a trained policy for the new sense: how far it is from its place |
+| `spar.py`, `ring.py` | Lets two policies do a drill in one simulation, and the task with two robots for that |
+| `moves.py`, `blows.py` | For the next step: 23 moves that can follow each other in any order, and hits from outside |
 | `g1.py` | Shared by the scripts for motions: the robot, and how to read a motion |
 | `runs.py` | Shared by the scripts for training: the two methods, and a run with its files |
 | `tracking.py` | Shared by the scripts inside Isaac Lab: the task and its rules |
 | `test_motion.py`, `test_training.py` | The tests: `uv run test_motion.py`. GitHub also runs them after every push |
+| `test_blows.py` | The tests that need Isaac Lab: `cd ~/isaaclab-g1 && uv run --with pytest pytest ~/taekwondo-g1/test_blows.py` |
 
 ## Credits
 
 The training task and the spin kick are from [Isaac Lab](https://github.com/isaac-sim/IsaacLab). The G1 model is from
 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), made by Unitree Robotics. The motion comes from
 video with [GVHMR](https://github.com/zju3dv/GVHMR) and [GMR](https://github.com/YanjieZe/GMR). The front kick and the
-backflip are from [KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0).
+backflip are from [KungfuAthleteBot](https://huggingface.co/datasets/LuluCao/KungfuAthleteBot) (Apache 2.0). The moves of
+the sparring drill are ACCAD's martial arts recordings in [AMASS](https://amass.is.tue.mpg.de), which
+[Kun Zhao](https://huggingface.co/datasets/fleaven/Retargeted_AMASS_for_robotics) moved onto the G1. They are for
+non-commercial use.
 
 The code here is under the [MIT License](LICENSE). The motions, the robot's model and the tools keep their own licenses.

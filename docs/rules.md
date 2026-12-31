@@ -24,6 +24,14 @@ Every limit and default that changes a result, and why it is there.
 | Every move is turned and shifted, so that it starts where the last one ended and faces the same way | On their own, all clips start at the origin |
 | Between two moves, no joint turns faster than 2.5 rad/s on average, and the change takes at least 0.4 s | The end of one move and the start of the next are different poses, and the robot can't jump from one to the other |
 
+## `drill.py`
+
+| Rule | Why |
+| --- | --- |
+| In the drill of the README, the two start 1.35 m apart | There, both kicks would hit if the other robot stayed where it is. It steps back, so the front kick misses by 9 cm and the axe kick by 7 cm |
+| A move starts at its second, from where the robot stands then. The defender's whole motion is turned around, so that the two face each other | So both follow one clock, and their moves fit together |
+| Before a move the robot waits in its last pose, and changes into the new one just in time | As in `routine.py`, no joint may turn too fast |
+
 ## `check.py`
 
 `LOOK` marks what is over its limit. Passing means that the recording isn't broken, not that the robot can do it. All
@@ -100,6 +108,12 @@ without the run that it started from.
 Isaac Lab's own evaluation scores first tries, none of them get shoved. `score.py` shoves every robot once, at a random
 moment and as hard as in training: by up to 0.5 m/s in x and in y.
 
+**Two robots.** `spar.py` uses the same rules, for each of the two. It gives each of them one shove, at its own random
+moment. If both fall, only the first one counts, because it often takes the other one along. After a fall, nothing else
+counts in that try. A foot touches the other robot from 1 N on. Everything is solid but the hands, which this robot
+doesn't have. `distance_error_cm` is how far the attacker is from its place next to the defender, on average over all
+moments in which both stand. In training, a robot sees its own place with an error of up to 5 cm.
+
 **Finished doesn't mean it kicked, turned or bowed.** The rules only look at heights and at tilt. A robot that never
 spins in the spin kick can finish, and so can one that skips a bow. One that only stands still during the whole spin
 kick finishes roughly. So look at the GIF, and at these averages over the tries that got to the end:
@@ -123,7 +137,20 @@ The label says when a hand or foot was off, and when the try failed by the rules
 on, to show what happens next. The tiles are 1 m wide.
 
 `film.py` makes the ones at the top of the README. It shows the same calm try without the blue robot, and in slow motion
-while both feet are at least 4 cm above the floor.
+while both feet are at least 4 cm above the floor. With two robots, the kicks are in slow motion.
 
 The processor plays these tries, so the graphics card can go on training. A GIF is 480 pixels wide. Side by side, each
 try gets 256, with four in a row. `render.py` has options for the size and the angle.
+
+## `moves.py` and `blows.py`
+
+These are for the next step, and no policy has trained with them yet.
+
+| Rule | Why |
+| --- | --- |
+| Each of the 23 moves starts and ends in the same guard | So they can follow each other in any order |
+| Before and after a move, 0.1 s of the recording stay. As long as no joint is faster than 0.6 rad/s, the robot counts as waiting, and that is cut off | A fight has no long pauses |
+| Between two moves there is a pause of up to 0.5 s | So the robot also learns to wait in its guard |
+| Somebody hits the robot every 3 seconds on average, with 4 to 20 Ns for 40 to 100 ms | That is what landed kicks did in a simulation with two robots |
+| Half of its own kicks land, and push the foot back as hard | Kicking at a target that isn't there is easier than hitting one |
+| The normal score has no blows. `score.py --blows` adds them | So all results can be compared |
