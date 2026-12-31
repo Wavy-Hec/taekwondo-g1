@@ -18,13 +18,15 @@ import numpy as np
 
 from check import run_checks
 from convert import cut, retime, save, with_real_jumps
-from g1 import JOINTS, Motion, load_motion
-from routine import change, go_on_from
+from g1 import JOINTS, Motion, load_motion, turned
+from routine import change, ease, go_on_from
 
 STILL = 0.6  # rad/s, no joint is faster while the robot waits
 MARGIN = 0.1  # seconds that stay before and after the movement
 SHORTEST = 0.2  # seconds between the guard and a move, if their poses are nearly the same
 PAUSE = 0.5  # seconds at most between two moves of a sequence
+MOST = 30  # degrees, how far a move of a sequence turns to one side at most when it begins
+TURN = 0.4  # seconds for that
 
 
 class Cut(NamedTuple):
@@ -41,6 +43,7 @@ GUARD = Cut("D8", 0, 3.2)  # its last pose
 MOVES = {
     "bounce": Cut("E8", 0.3, 4.5),
     "stepin": Cut("E3", 0.4, 1.45),
+    "stepinfast": Cut("E3", 0.4, 1.45, speed=2.5),  # 0.58 m/s, or nobody who walks away is ever reached
     "stepback": Cut("E5", 5.1, 6.2),
     "stepleft": Cut("E9", 0, 2),
     "stepright": Cut("E10"),
@@ -92,12 +95,23 @@ def from_guard_to_guard(move, guard):
     return Motion(move.fps, np.vstack([guard, before, move.qpos, after, end]))
 
 
+def with_turn(move, angle):
+    """The same move, but while it begins, the robot turns by this angle (in radians) around where it stands."""
+    done = ease(np.clip(np.arange(len(move.qpos)) / (TURN * move.fps), 0, 1))
+    qpos, start = move.qpos.copy(), move.qpos[0, :2]
+    qpos[:, :2] -= start
+    qpos = np.vstack([turned(pose[None], angle * part) for pose, part in zip(qpos, done, strict=True)])
+    qpos[:, :2] += start
+    return Motion(move.fps, qpos)
+
+
 def sequence(moves, seconds, random):
-    """Moves in a random order, with short pauses, until it is at least this long."""
+    """Moves in a random order, each with a turn to one side and short pauses between them, until it is this long."""
     names, fps = list(moves), next(iter(moves.values())).fps
     qpos = moves[names[0]].qpos[:1]
     while len(qpos) <= seconds * fps:
         move = go_on_from(qpos[-1], moves[random.choice(names)])
+        move = with_turn(move, np.radians(random.uniform(-MOST, MOST)))
         wait = np.tile(qpos[-1], (random.integers(round(PAUSE * fps) + 1), 1))
         qpos = np.vstack([qpos, wait, move.qpos[1:]])
     return Motion(fps, qpos)

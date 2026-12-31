@@ -148,7 +148,9 @@ These are for the next step, and no policy has trained with them yet.
 
 | Rule | Why |
 | --- | --- |
-| Each of the 23 moves starts and ends in the same guard | So they can follow each other in any order |
+| Each of the 24 moves starts and ends in the same guard | So they can follow each other in any order |
+| One step ahead is there twice, once at 2.5 times the recorded speed. That makes 0.58 m/s instead of 0.33 | With the slow one, nobody who walks away at 0.5 m/s can be reached |
+| In a sequence, every move begins with a turn of up to 30° to either side. It takes 0.4 s | A fighter has to turn towards the opponent, and the recordings all go straight on |
 | Before and after a move, 0.1 s of the recording stay. As long as no joint is faster than 0.6 rad/s, the robot counts as waiting, and that is cut off | A fight has no long pauses |
 | Between two moves there is a pause of up to 0.5 s | So the robot also learns to wait in its guard |
 | Somebody hits the robot every 3 seconds on average, with 4 to 20 Ns for 40 to 100 ms | That is what landed kicks did in a simulation with two robots |

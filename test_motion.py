@@ -516,6 +516,27 @@ def test_a_move_goes_from_guard_to_guard(kick):
     assert np.abs(np.diff(whole.qpos[:, 7:], axis=0)).max() * 30 < 1.6 * routine.FASTEST
 
 
+def test_a_move_can_begin_with_a_turn():
+    ahead = standing(61)
+    ahead.qpos[:, 0] = 1 + np.linspace(0, 1, 61)  # one meter ahead in 2 s
+    left = moves.with_turn(ahead, np.pi / 2)
+    np.testing.assert_allclose(left.qpos[0], ahead.qpos[0], atol=1e-12)
+    faces = np.array([routine.heading(pose) for pose in left.qpos])
+    done = round(moves.TURN * 30)
+    assert faces[done:] == pytest.approx(np.pi / 2) and 0 < faces[done // 2] < np.pi / 2
+    assert np.abs(np.diff(faces)).max() < 1.6 * np.pi / 2 / done  # not at once
+    np.testing.assert_allclose(left.qpos[-1, :2], [1, 1], atol=1e-9)  # it went to the left from where it stood
+    np.testing.assert_allclose(left.qpos[:, 2], ahead.qpos[:, 2])
+
+
+def test_the_moves_of_a_sequence_begin_with_turns_to_both_sides():
+    ways = moves.sequence({"wait": standing(20)}, 60, np.random.default_rng(0))
+    faces = np.degrees([routine.heading(pose) for pose in ways.qpos])
+    changes = np.diff(faces[np.flatnonzero(np.abs(np.diff(faces)) < 1e-9)])  # between the moments without a turn
+    changes = (changes[np.abs(changes) > 1e-6] + 180) % 360 - 180
+    assert 15 < changes.max() <= moves.MOST + 1e-6 and -moves.MOST - 1e-6 <= changes.min() < -15
+
+
 def test_moves_in_random_order(kick):
     known = {"kick": moves.from_guard_to_guard(kick, STAND), "wait": standing(20)}
     one, again, other = (moves.sequence(known, 20, np.random.default_rng(seed)) for seed in (0, 0, 1))

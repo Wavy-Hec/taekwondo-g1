@@ -342,7 +342,7 @@ The results above use real jumps and practice before mistakes. I haven't tried t
 For that, the robots have to learn four more things, one after the other:
 
 1. **Stay up when a kick lands.** In a test a robot landed 56 jumping kicks on another one, and fell itself in 29 of
-   them. So one policy learns 23 moves in any order (`moves.py`), and gets hit while it does them (`blows.py`). The code
+   them. So one policy learns 24 moves in any order (`moves.py`), and gets hit while it does them (`blows.py`). The code
    is here and tested, but the training hasn't run yet.
 2. **Aim.** A second, small network looks at the opponent and picks the next move.
 3. **React.** Without the clock of a drill, nobody knows when the other one attacks.
@@ -376,7 +376,7 @@ Every limit and default that changes a result is in [docs/rules.md](docs/rules.m
 | `drill.py` | Puts the moves of an attacker and a defender on one clock |
 | `widen.py` | Makes room in a trained policy for the new sense: how far it is from its place |
 | `spar.py`, `ring.py` | Lets two policies do a drill in one simulation, and the task with two robots for that |
-| `moves.py`, `blows.py` | For the next step: 23 moves that can follow each other in any order, and hits from outside |
+| `moves.py`, `blows.py` | For the next step: 24 moves that can follow each other in any order, and hits from outside |
 | `g1.py` | Shared by the scripts for motions: the robot, and how to read a motion |
 | `runs.py` | Shared by the scripts for training: the two methods, and a run with its files |
 | `tracking.py` | Shared by the scripts inside Isaac Lab: the task and its rules |
